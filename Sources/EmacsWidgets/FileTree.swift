@@ -10,12 +10,15 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
 
     private let request: Request
     private let outline = FileOutlineView()
-    private var root: FileNode?
+    /// The folders at the top level, each with its own tree below.
+    private var roots: [FileNode] = []
     /// Every tree shown so far, so that going back to a project finds the
     /// folders open as they were.
     private var trees: [String: FileNode] = [:]
     private var hidden: [String] = []
-    private var watcher: FolderWatcher?
+    /// Whether the user chose the roots. If not, they follow the project.
+    private var isPinned = false
+    private var watchers: [FolderWatcher] = []
     private var file: String?
     /// The file is still to be selected, because its row is not there yet.
     private var isFileMissing = false
@@ -46,7 +49,6 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         outline.menu = NSMenu()
         outline.menu?.delegate = self
         outline.setAccessibilityLabel("Files")
-        outline.onKey = { [weak self] in self?.handle($0) }
 
         let scroll = NSScrollView()
         scroll.documentView = outline
@@ -57,45 +59,50 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
 
     // MARK: What it shows
 
-    func show(root path: String, file: String?, hidden: [String]) {
-        let isNewTree = root?.path != path || self.hidden != hidden
-        let isNewFile = self.file != file
-        self.hidden = hidden
-        self.file = file
-        if isNewTree || watcher == nil {
-            cancelEdit()
-            root = trees[path] ?? FileNode(path: path, isDirectory: true)
-            trees[path] = root
-            root?.isExpanded = true
+    func show(_ spec: SidebarSpec) {
+        let isNewTree = roots.map(\.path) != spec.roots || hidden != spec.hidden
+        let isNewFile = file != spec.file
+        hidden = spec.hidden
+        file = spec.file
+        isPinned = spec.pinned
+        if isNewTree || watchers.isEmpty {
+            endEdit(cancelled: true)
+            roots = spec.roots.map { path in
+                if let tree = trees[path] { return tree }
+                let tree = FileNode(path: path, isDirectory: true)
+                tree.isExpanded = true
+                trees[path] = tree
+                return tree
+            }
             reload()
-            watcher = FolderWatcher(path: path) { [weak self] in self?.reload(folders: $0) }
+            watchers = spec.roots.map { path in
+                FolderWatcher(path: path) { [weak self] in self?.reload(folders: $0) }
+            }
         }
         if isNewTree || isNewFile { reveal() }
     }
 
-    func stopWatching() { watcher = nil }
-
-    func focus() {
-        if outline.selectedRow < 0, outline.numberOfRows > 1 {
-            outline.selectRowIndexes([1], byExtendingSelection: false)
-        }
-        view.window?.makeFirstResponder(outline)
-    }
+    func stopWatching() { watchers = [] }
 
     /// Read every open folder again.
     func reload() {
-        guard edited == nil, let root else { return }
-        let selected = (outline.item(atRow: outline.selectedRow) as? FileNode)?.path
-        load(root)
+        guard edited == nil else { return }
+        let row = outline.selectedRow
+        let selected = outline.item(atRow: row)
+        roots.forEach(load)
         outline.reloadData()
-        expand(root)
-        select(selected)
+        roots.forEach(expand)
+        if let selected {
+            // If the file is gone, the row that takes its place is the next best.
+            let newRow = outline.row(forItem: selected)
+            select(row: newRow >= 0 ? newRow : hasKeyboard ? min(row, outline.numberOfRows - 1) : -1)
+        }
         if isFileMissing { reveal() }
     }
 
     private func reload(folders: [String]) {
-        guard edited == nil, folders.contains(where: { node(at: $0)?.isLoaded == true }) else { return }
-        reload()
+        let isShown = roots.contains { root in folders.contains { root.node(at: $0)?.isLoaded == true } }
+        if isShown { reload() }
     }
 
     private func load(_ node: FileNode) {
@@ -109,17 +116,11 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         for child in node.children where child.isDirectory { expand(child) }
     }
 
-    private func node(at path: String) -> FileNode? {
-        guard let root else { return nil }
-        if path == root.path { return root }
-        return root.components(to: path)?.reduce(root) { node, name in
-            node?.children.first { $0.name == name }
-        }
-    }
+    private func isRoot(_ item: Any) -> Bool { roots.contains { $0 === item as? FileNode } }
 
-    private func select(_ path: String?) {
-        let row = path.flatMap(node(at:)).map(outline.row(forItem:)) ?? -1
+    private func select(row: Int) {
         outline.selectRowIndexes(row < 0 ? [] : [row], byExtendingSelection: false)
+        if row >= 0 { outline.scrollRowToVisible(row) }
     }
 
     /// Open the folders above the frame's file and select it.
@@ -127,12 +128,14 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         // Moving the selection would close a name that is being edited.
         isFileMissing = edited != nil
         if isFileMissing { return }
-        guard let root, let file, let names = root.components(to: file) else {
+        // If one root is inside another, the nearest one has the file.
+        let holders = roots.filter { file.flatMap($0.components(to:)) != nil }
+        guard let file, let root = holders.max(by: { $0.path.count < $1.path.count }) else {
             outline.deselectAll(nil)
             return
         }
         var node = root
-        for name in names {
+        for name in root.components(to: file)! {
             outline.expandItem(node)
             guard let child = node.children.first(where: { $0.name == name }) else {
                 isFileMissing = true
@@ -141,34 +144,41 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
             }
             node = child
         }
-        select(file)
-        outline.scrollRowToVisible(outline.selectedRow)
+        select(row: outline.row(forItem: node))
     }
 
     // MARK: Rows
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        guard let node = item as? FileNode else { return root == nil ? 0 : 1 }
+        guard let node = item as? FileNode else { return roots.count }
         if !node.isLoaded { node.load(hiding: hidden) }
         return node.children.count
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
-        (item as? FileNode)?.children[index] ?? root!
+        (item as? FileNode)?.children[index] ?? roots[index]
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
         (item as! FileNode).isDirectory && !(item as! FileNode).isPlaceholder
     }
 
-    func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool { item as? FileNode === root }
+    func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool { isRoot(item) }
 
-    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool { item as? FileNode !== root }
+    // One root on its own is only a title, so it has nothing to open or close.
 
-    func outlineView(_ outlineView: NSOutlineView, shouldCollapseItem item: Any) -> Bool { item as? FileNode !== root }
+    func outlineView(_ outlineView: NSOutlineView, shouldCollapseItem item: Any) -> Bool {
+        roots.count > 1 || !isRoot(item)
+    }
 
     func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool {
-        item as? FileNode !== root
+        roots.count > 1 || !isRoot(item)
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+        let row = FileRowView()
+        row.hasKeyboard = hasKeyboard
+        return row
     }
 
     func outlineViewItemDidExpand(_ notification: Notification) {
@@ -180,15 +190,15 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
     }
 
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
-        guard let node = item as? FileNode, node !== root, !node.isPlaceholder else { return nil }
+        guard let node = item as? FileNode, !isRoot(node), !node.isPlaceholder else { return nil }
         return NSURL(fileURLWithPath: node.path)
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
         let node = item as! FileNode
-        let identifier = NSUserInterfaceItemIdentifier(node === root ? "root" : "file")
+        let identifier = NSUserInterfaceItemIdentifier(isRoot(node) ? "root" : "file")
         let cell = outline.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView
-            ?? makeCell(identifier, hasImage: node !== root)
+            ?? makeCell(identifier, hasImage: !isRoot(node))
         cell.textField?.stringValue = node.name
         cell.textField?.isEditable = false
         cell.imageView?.image = NSImage(systemSymbolName: Self.symbol(for: node), accessibilityDescription: nil)
@@ -237,110 +247,137 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         return symbols.first { type.conforms(to: $0.0) }?.1 ?? "doc"
     }
 
-    // MARK: Clicks and keys
+    // MARK: Clicks and commands
 
     @objc private func clicked() {
         guard let node = outline.item(atRow: outline.clickedRow) as? FileNode else { return }
-        activate(node)
+        if node.isDirectory { toggle(node) } else { request(.open, node.path, nil) }
     }
 
-    private func activate(_ node: FileNode) {
-        if node === root { return }
-        if !node.isDirectory {
-            focusText()
-            request(.open, node.path, nil)
-        } else if outline.isItemExpanded(node) {
-            outline.animator().collapseItem(node)
-        } else {
-            outline.animator().expandItem(node)
+    private func toggle(_ node: FileNode) { setExpanded(node, !outline.isItemExpanded(node)) }
+
+    private func setExpanded(_ node: FileNode, _ isExpanded: Bool) {
+        guard node.isDirectory else { return }
+        if isExpanded { outline.animator().expandItem(node) } else { outline.animator().collapseItem(node) }
+    }
+
+    /// What the keys do. Emacs reads the keys, because it always has the
+    /// keyboard, and its keymap calls these.
+    enum Command: String {
+        case focus, unfocus, move, first, last, enter, leave, toggle, rename, reload
+        case pageDown = "page-down"
+        case pageUp = "page-up"
+        case newFile = "new-file"
+        case newFolder = "new-folder"
+    }
+
+    /// Whether the keys act on the tree. The selected row shows it.
+    private var hasKeyboard = false {
+        didSet {
+            outline.enumerateAvailableRowViews { view, _ in (view as? FileRowView)?.hasKeyboard = self.hasKeyboard }
         }
+    }
+
+    private var selected: FileNode? { outline.item(atRow: outline.selectedRow) as? FileNode }
+
+    /// The selected file or folder. The path of a folder ends in a slash.
+    var selectedPath: String? { selected.map { $0.isDirectory ? $0.path + "/" : $0.path } }
+
+    func perform(_ command: Command, count: Int) {
+        let row = outline.selectedRow
+        let page = max(1, Int(outline.visibleRect.height / (outline.rowHeight + outline.intercellSpacing.height)) - 1)
+        switch command {
+        case .focus:
+            hasKeyboard = true
+            if row < 0 { move(to: 0) }
+        case .unfocus: hasKeyboard = false
+        case .move: move(to: row + count)
+        case .pageDown: move(to: row + page)
+        case .pageUp: move(to: row - page)
+        case .first: move(to: 0)
+        case .last: move(to: .max)
+        case .enter:
+            guard let selected else { return }
+            if selected.isDirectory, !outline.isItemExpanded(selected) {
+                setExpanded(selected, true)
+            } else if !selected.children.isEmpty {
+                move(to: row + 1)
+            }
+        case .leave:
+            guard let selected else { return }
+            if outline.isItemExpanded(selected), roots.count > 1 || !isRoot(selected) {
+                setExpanded(selected, false)
+            } else if let parent = selected.parent {
+                move(to: outline.row(forItem: parent))
+            }
+        case .toggle: if let selected { toggle(selected) }
+        case .rename: if let selected { edit(selected) }
+        case .newFile: editNew(isDirectory: false, beside: selected)
+        case .newFolder: editNew(isDirectory: true, beside: selected)
+        case .reload: reload()
+        }
+    }
+
+    private func move(to row: Int) {
+        guard outline.numberOfRows > 0 else { return }
+        select(row: min(max(row, 0), outline.numberOfRows - 1))
     }
 
     private func focusText() { (view.window?.contentView as? SidebarContentView)?.focusText() }
-
-    /// Row 0 is the name of the project, which nothing can select.
-    private func move(to row: Int) {
-        guard (1..<outline.numberOfRows).contains(row) else { return }
-        outline.selectRowIndexes([row], byExtendingSelection: false)
-        outline.scrollRowToVisible(row)
-    }
-
-    /// Handle a key in the tree. Emacs gets every key that means nothing here,
-    /// and the focus with it, so `M-x' works wherever the focus is.
-    private func handle(_ event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        let node = outline.item(atRow: outline.selectedRow) as? FileNode
-        switch (event.specialKey, modifiers) {
-        case (.upArrow, []): move(to: outline.selectedRow - 1)
-        case (.downArrow, []): move(to: outline.selectedRow + 1)
-        case (.leftArrow, []):
-            if let node, outline.isItemExpanded(node) {
-                outline.animator().collapseItem(node)
-            } else if let node {
-                move(to: outline.row(forItem: node.parent))
-            }
-        case (.rightArrow, []):
-            if let node, node.isDirectory, !outline.isItemExpanded(node) {
-                outline.animator().expandItem(node)
-            } else if let node, !node.children.isEmpty {
-                move(to: outline.selectedRow + 1)
-            }
-        case (.carriageReturn, []), (.enter, []):
-            if let node { activate(node) }
-        case (.f2, []):
-            if let node { edit(node) }
-        case (.delete, .command):
-            if let node { request(.trash, node.path, nil) }
-        case _ where event.keyCode == 53 && modifiers.isEmpty:  // Escape
-            focusText()
-        default:
-            focusText()
-            (view.window?.delegate as? NSView)?.keyDown(with: event)
-        }
-    }
 
     // MARK: Menu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        guard let root else { return }
-        let node = outline.item(atRow: outline.clickedRow) as? FileNode ?? root
-        let folder = node.isDirectory ? node : node.parent ?? root
         func add(_ title: String, _ symbol: String, _ action: @escaping () -> Void) {
             let item = ActionMenuItem(title: title, action: action)
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             menu.addItem(item)
         }
-        add("New File", "doc.badge.plus") { [weak self] in self?.editNew(in: folder, isDirectory: false) }
-        add("New Folder", "folder.badge.plus") { [weak self] in self?.editNew(in: folder, isDirectory: true) }
-        menu.addItem(.separator())
-        if node !== root {
-            add("Rename", "pencil") { [weak self] in self?.edit(node) }
-            add("Move to Bin", "trash") { [weak self] in self?.request(.trash, node.path, nil) }
+        if let node = outline.item(atRow: outline.clickedRow) as? FileNode ?? roots.first {
+            add("New File", "doc.badge.plus") { [weak self] in self?.editNew(isDirectory: false, beside: node) }
+            add("New Folder", "folder.badge.plus") { [weak self] in self?.editNew(isDirectory: true, beside: node) }
             menu.addItem(.separator())
+            if !isRoot(node) {
+                add("Rename", "pencil") { [weak self] in self?.edit(node) }
+                add("Move to Bin", "trash") { [weak self] in self?.request(.trash, node.path, nil) }
+                menu.addItem(.separator())
+            }
+            add("Reveal in Finder", "finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: node.path)])
+            }
+            add("Copy Path", "document.on.document") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(node.path, forType: .string)
+            }
+            menu.addItem(.separator())
+            if isPinned, isRoot(node) {
+                add("Remove from Sidebar", "minus.circle") { [weak self] in
+                    self?.request(.removeFolder, node.path, nil)
+                }
+            }
         }
-        add("Reveal in Finder", "finder") {
-            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: node.path)])
-        }
-        add("Copy Path", "document.on.document") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(node.path, forType: .string)
+        add("Open Folder…", "folder") { [weak self] in self?.request(.openFolder, "", nil) }
+        add("Add Folder…", "plus.circle") { [weak self] in self?.request(.addFolder, "", nil) }
+        if isPinned {
+            add("Follow Project", "location") { [weak self] in self?.request(.followProject, "", nil) }
         }
     }
 
     // MARK: Names
 
-    private func editNew(in folder: FileNode, isDirectory: Bool) {
-        cancelEdit()
+    private func editNew(isDirectory: Bool, beside node: FileNode?) {
+        guard let node = node ?? roots.first, let folder = node.isDirectory ? node : node.parent else { return }
+        endEdit(cancelled: true)
         outline.expandItem(folder)
-        let node = folder.addPlaceholder(isDirectory: isDirectory)
+        let placeholder = folder.addPlaceholder(isDirectory: isDirectory)
         outline.insertItems(at: [0], inParent: folder)
-        edit(node)
+        edit(placeholder)
     }
 
     private func edit(_ node: FileNode) {
         let row = outline.row(forItem: node)
-        guard row >= 0 else { return }
+        guard row >= 0, !isRoot(node) else { return }
         outline.scrollRowToVisible(row)
         guard let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView,
               let field = cell.textField
@@ -354,22 +391,18 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         field.currentEditor()?.selectedRange = NSRange(location: 0, length: (stem as NSString).length)
     }
 
-    private func cancelEdit() {
+    private func endEdit(cancelled: Bool) {
         guard edited != nil else { return }
-        isEditCancelled = true
-        view.window?.makeFirstResponder(outline)
+        isEditCancelled = cancelled
+        focusText()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
-        case #selector(NSResponder.cancelOperation):
-            cancelEdit()
-        case #selector(NSResponder.insertNewline), #selector(NSResponder.insertTab):
-            // A text field that ends by itself passes Return on to the window,
-            // and the tree would take it as a key of its own.
-            view.window?.makeFirstResponder(outline)
-        default:
-            return false
+        case #selector(NSResponder.cancelOperation): endEdit(cancelled: true)
+        // A text field that ends by itself also passes Return on to the window.
+        case #selector(NSResponder.insertNewline), #selector(NSResponder.insertTab): endEdit(cancelled: false)
+        default: return false
         }
         return true
     }
@@ -384,10 +417,7 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         if node.isPlaceholder, let folder = node.parent {
             folder.removePlaceholder()
             outline.removeItems(at: [0], inParent: folder)
-            if !isUnchanged {
-                if !node.isDirectory { focusText() }
-                request(node.isDirectory ? .newFolder : .newFile, folder.childPath(name), nil)
-            }
+            if !isUnchanged { request(node.isDirectory ? .newFolder : .newFile, folder.childPath(name), nil) }
         } else if !isUnchanged, let folder = node.parent {
             request(.rename, node.path, folder.childPath(name))
         }
@@ -398,24 +428,32 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
     }
 }
 
-// macOS offers some keys, such as the arrows, to every view in the window and
-// then to the menu bar, before the view with the focus gets them. The menu bar
-// of Emacs takes every key it is offered and sends it to the text. So the view
-// with the focus must take its keys when it is offered them.
-
+/// Emacs keeps the keyboard even while its keys act on the tree. So every key
+/// reaches Emacs in the usual way, and a click here never takes the keyboard.
 private final class FileOutlineView: NSOutlineView {
-    var onKey: (NSEvent) -> Void = { _ in }
+    override var acceptsFirstResponder: Bool { false }
+}
 
-    override func keyDown(with event: NSEvent) { onKey(event) }
+/// A row that shows whether the keys act on the tree, as a focused list does.
+private final class FileRowView: NSTableRowView {
+    var hasKeyboard = false {
+        didSet {
+            guard hasKeyboard != oldValue else { return }
+            needsDisplay = true
+            for case let cell as NSTableCellView in subviews { cell.backgroundStyle = interiorBackgroundStyle }
+        }
+    }
 
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        // This offers it to the name field, if one is open.
-        guard window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
-        onKey(event)
-        return true
+    override var isEmphasized: Bool {
+        get { hasKeyboard && window?.isKeyWindow == true }
+        set { needsDisplay = true }
     }
 }
 
+/// macOS offers some keys, such as the arrows, to every view in the window and
+/// then to the menu bar, before the view with the focus gets them. The menu bar
+/// of Emacs takes every key it is offered and sends it to the text. So the field
+/// must take its keys when it is offered them.
 private final class NameField: NSTextField {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard let editor = currentEditor() else { return false }

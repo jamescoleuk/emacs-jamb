@@ -61,18 +61,21 @@ private func defineFunctions(_ emacs: Emacs) throws {
         return emacs.nilValue
     }
     try emacs.defun(
-        "emacs-widgets--sidebar-focus", arity: 1,
-        doc: "Send keys to the sidebar of the frame at address FRAME-ID.\n\n(fn FRAME-ID)"
+        "emacs-widgets--sidebar-perform", arity: 3,
+        doc: "Do COMMAND, COUNT times, in the sidebar of the frame at address FRAME-ID.\n\n(fn FRAME-ID COMMAND COUNT)"
     ) { emacs, arguments in
-        try SidebarContentView.on(frameID: emacs.string(arguments[0])).focusTree()
+        let name = try emacs.string(arguments[1])
+        guard let command = FileTree.Command(rawValue: name) else { throw LispError("no sidebar command \(name)") }
+        let count = try emacs.integer(arguments[2])
+        try SidebarContentView.on(frameID: emacs.string(arguments[0])).tree.perform(command, count: count)
         return emacs.nilValue
     }
     try emacs.defun(
-        "emacs-widgets--sidebar-reload", arity: 1,
-        doc: "Read the files in the sidebar of the frame at address FRAME-ID again.\n\n(fn FRAME-ID)"
+        "emacs-widgets--sidebar-selection", arity: 1,
+        doc: "The path selected in the sidebar of the frame at address FRAME-ID, or nil.\nThe path of a folder ends in a slash.\n\n(fn FRAME-ID)"
     ) { emacs, arguments in
-        try SidebarContentView.on(frameID: emacs.string(arguments[0])).reload()
-        return emacs.nilValue
+        let path = try SidebarContentView.on(frameID: emacs.string(arguments[0])).tree.selectedPath
+        return path.map(emacs.string) ?? emacs.nilValue
     }
     try emacs.defun(
         "emacs-widgets--trash", arity: 1,

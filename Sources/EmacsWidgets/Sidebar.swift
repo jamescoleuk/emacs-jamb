@@ -4,8 +4,10 @@ import AppKit
 struct SidebarSpec: Decodable {
     let visible: Bool
     let width: Double
-    /// The folder at the top of the tree.
-    let root: String
+    /// The folders to show, each with its own tree.
+    let roots: [String]
+    /// Whether the user chose the folders. If not, they follow the project.
+    let pinned: Bool
     /// The file to select, if the frame shows one.
     var file: String?
     /// Shell patterns for the names to leave out.
@@ -17,6 +19,10 @@ struct SidebarEvent: Encodable {
         case open, rename, trash
         case newFile = "new-file"
         case newFolder = "new-folder"
+        case openFolder = "open-folder"
+        case addFolder = "add-folder"
+        case removeFolder = "remove-folder"
+        case followProject = "follow-project"
     }
 
     let widget = "sidebar"
@@ -34,7 +40,7 @@ struct SidebarEvent: Encodable {
 final class SidebarContentView: NSView {
     private let split = NSSplitViewController()
     private let sidebarItem: NSSplitViewItem
-    private let tree: FileTree
+    let tree: FileTree
     private let textArea: NSView
     private var isBuilt = false
 
@@ -127,22 +133,17 @@ final class SidebarContentView: NSView {
             sidebarItem.isCollapsed = !spec.visible
         }
         if spec.visible {
-            tree.show(root: spec.root, file: spec.file, hidden: spec.hidden)
+            tree.show(spec)
         } else {
             tree.stopWatching()
         }
     }
 
-    // MARK: Focus
-
+    /// Give the keyboard to Emacs, which also reads the keys for the tree.
     func focusText() {
         guard let window, let view = window.delegate as? NSView else { return }
         window.makeFirstResponder(view)
     }
-
-    func focusTree() { tree.focus() }
-
-    func reload() { tree.reload() }
 }
 
 /// Emacs asks the window how large it must be to hold so much text. This adds

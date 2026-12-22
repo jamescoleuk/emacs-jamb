@@ -34,6 +34,12 @@ struct Emacs {
         env.pointee.make_string(env, text, text.utf8.count)!
     }
 
+    func integer(_ value: Value) throws -> Int {
+        let number = env.pointee.extract_integer(env, value)
+        guard env.pointee.non_local_exit_check(env) == emacs_funcall_exit_return else { throw PendingLispExit() }
+        return Int(number)
+    }
+
     @discardableResult
     func call(_ function: String, _ arguments: Value...) throws -> Value {
         var arguments: [Value?] = arguments

@@ -21,7 +21,8 @@ With the package manager that comes with Emacs, put this in your `init.el`:
 (use-package emacs-widgets
   :vc (:url "https://github.com/jamescoleuk/emacs-widgets" :rev :newest)
   :demand t
-  :bind ("C-c t t" . emacs-widgets-sidebar-toggle)
+  :bind (("C-c t t" . emacs-widgets-sidebar-toggle)
+         ("C-c t f" . emacs-widgets-sidebar-focus))
   :config
   (emacs-widgets-toolbar-mode 1))
 ```
@@ -46,21 +47,50 @@ Click a file to open it. Click a folder to open or close it. Right-click a file 
 - Rename
 - Move to Bin
 - Reveal in Finder and Copy Path
+- Open Folder, Add Folder, Remove from Sidebar and Follow Project
 
 If you rename a file or a folder, the buffers that show its files follow it. Text that you did not save stays in the buffer. If you move a file to the Bin, its buffer closes, unless it has text that you did not save.
 
-`M-x emacs-widgets-sidebar-focus` moves the keyboard to the sidebar, where these keys work:
+### Choose the folders
+
+The sidebar follows the project until you choose a folder yourself. These commands choose for the current frame:
+
+| Command | Result |
+| --- | --- |
+| `emacs-widgets-sidebar-open-folder` | Show only this folder. |
+| `emacs-widgets-sidebar-add-folder` | Show this folder below the ones that are there. |
+| `emacs-widgets-sidebar-remove-folder` | Take a folder out. Its files stay on the disk. |
+| `emacs-widgets-sidebar-follow-project` | Follow the project again. |
+
+From the menu, Open Folder and Add Folder ask with the folder window of macOS. From the keyboard, they ask in the minibuffer.
+
+### Use the keyboard
+
+`M-x emacs-widgets-sidebar-focus` makes the keys act on the sidebar. The selected row then has the accent colour of your Mac. Most keys are the same as in Dired:
 
 | Key | Action |
 | --- | --- |
-| Up, Down | Select another row. |
-| Left, Right | Close or open a folder. |
-| Return | Open the file. |
-| F2 | Rename. |
-| Command-Delete | Move to the Bin. |
-| Escape | Go back to the text. |
+| `n`, `p`, `C-n`, `C-p` | Select the next or the previous row. |
+| `C-f`, `C-b` | Open a folder or go into it, close it or go up. |
+| `TAB` | Open or close a folder. |
+| `RET` | Open the file in the selected window. |
+| `o`, `C-o` | Open the file in another window, and stay in the sidebar with `C-o`. |
+| `R`, `D` | Rename, move to the Bin. |
+| `N`, `+` | Create a file, create a folder. |
+| `w` | Copy the path. |
+| `O`, `i`, `k`, `P` | Open, add or remove a folder, follow the project. |
+| `q`, `C-g` | Go back to the text. |
+| `?` | List all the keys. |
 
-Emacs gets all other keys, and the keyboard goes back to the text with them. For example, `M-x` works from the sidebar.
+The arrow keys, `C-v`, `M-v`, `M-<` and `M->` work too. Any other command works as usual and gives the keys back to the text. For example, you can press `M-x` or `C-x b` from the sidebar.
+
+The keys are in `emacs-widgets-sidebar-map`, an ordinary keymap. To change one, use `keymap-set`:
+
+```elisp
+(keymap-set emacs-widgets-sidebar-map "j" #'emacs-widgets-sidebar-next)
+```
+
+### Change the look of the sidebar
 
 Drag the edge of the sidebar to change its width. `emacs-widgets-sidebar-width` is the width of a new one. `emacs-widgets-sidebar-hidden` is the list of names to leave out:
 
@@ -153,6 +183,8 @@ If the window is too narrow for all the buttons, macOS moves the rest into a men
 Emacs is already a Mac app, so its window accepts any standard Mac toolbar. The Swift module finds the window of each frame and gives it a new toolbar. Lisp sends the list of buttons to the module as JSON.
 
 For the sidebar, the module moves the Emacs view into a split view, beside the file tree. Emacs keeps its view as large as the space that holds it, so the text makes room.
+
+Emacs always has the keyboard, also while the keys act on the sidebar. Emacs reads each key, finds its command in the keymap of the sidebar, and the command tells the module what to do.
 
 A click cannot run Lisp directly, because Emacs lets a module run Lisp only while Lisp calls the module. The module therefore writes each click to a pipe. Emacs reads the pipe and queues the click as an input event, so the command runs as it does from a key.
 

@@ -51,6 +51,12 @@ final class FileNode {
         return path.dropFirst(prefix.count).split(separator: "/").map(String.init)
     }
 
+    /// The node of `path`, if the folders that lead there are loaded.
+    func node(at path: String) -> FileNode? {
+        if path == self.path { return self }
+        return components(to: path)?.reduce(self) { node, name in node?.children.first { $0.name == name } }
+    }
+
     func addPlaceholder(isDirectory: Bool) -> FileNode {
         let node = FileNode(path: path, isDirectory: isDirectory, parent: self, isPlaceholder: true)
         children.insert(node, at: 0)
