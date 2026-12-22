@@ -14,6 +14,8 @@ struct SidebarSpec: Decodable {
     let hidden: [String]
     /// Whether the newest file comes first, and not the first by name.
     let byDate: Bool
+    let menu: [SidebarItemSpec]
+    let buttons: [SidebarItemSpec]
 }
 
 struct SidebarEvent: Encodable {
@@ -22,20 +24,21 @@ struct SidebarEvent: Encodable {
         case show, open
         /// A click anywhere makes the keys act on the sidebar.
         case focus
-        case rename, trash
+        /// A choice from the menu, or a button.
+        case command
+        case rename
         case newFile = "new-file"
         case newFolder = "new-folder"
-        case openFolder = "open-folder"
-        case addFolder = "add-folder"
-        case removeFolder = "remove-folder"
-        case followProject = "follow-project"
     }
 
     let widget = "sidebar"
     let frame: String
     let action: Action
-    let path: String
+    /// The path of a file, or the name of a command.
+    var path = ""
     var to: String?
+    /// Whether a command acts on the selected file only, and not on the marks.
+    var only: Bool?
 }
 
 /// The content of a frame's window once it has a sidebar: the file tree, and
@@ -51,9 +54,7 @@ final class SidebarContentView: NSView {
     private var isBuilt = false
 
     private init(frame: NSRect, frameID: String, width: Double) {
-        tree = FileTree { action, path, destination in
-            Channel.send(SidebarEvent(frame: frameID, action: action, path: path, to: destination))
-        }
+        tree = FileTree(frameID: frameID)
         textArea = NSView(frame: frame)
         sidebarItem = NSSplitViewItem(sidebarWithViewController: tree)
         super.init(frame: frame)

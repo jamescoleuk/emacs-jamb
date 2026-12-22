@@ -41,15 +41,27 @@ The package has a part in Swift, which is a compiled module. A module is a file 
 
 `M-x emacs-widgets-sidebar-toggle` shows or hides the files of the current project beside the text. The project is the one that `project.el` finds for the file in the selected window. When you change to another file, the sidebar selects it. Each frame has its own sidebar, so two frames can show two projects.
 
-Click a file to open it. Click a folder to open or close it. Right-click a file or a folder for these commands:
-
-- New File and New Folder
-- Rename
-- Move to Bin
-- Reveal in Finder and Copy Path
-- Open Folder, Add Folder, Remove from Sidebar and Follow Project
+Click a file to show it, and click two times to go to its text. Click a folder to open or close it. When the pointer is over the name of the project, three buttons show: New File, New Folder and More.
 
 If you rename a file or a folder, the buffers that show its files follow it. Text that you did not save stays in the buffer. If you move a file to the Bin, its buffer closes, unless it has text that you did not save.
+
+### Use the menu
+
+Right-click a row to open the menu. The More button and the `?` key open it too. It is an ordinary menu of the Mac, and it shows the key of each command, so you can learn the keys there.
+
+The keys also work while the menu is open. For example, `m` marks the file, `C-n` and `C-p` move, and `C-g` closes the menu.
+
+The first line names what the menu acts on. If you right-click a marked file, that is all the marked files. If you right-click another row, that is this row alone. The menu shows only what fits the row. For example, Sort by Date, Open Folder and Follow Project are in the menu of the project name.
+
+A choice from the menu is clear, so Move to Bin and Compress do not ask first. Move To, Copy To and Open Folder ask with the folder window of macOS.
+
+If you use [Casual](https://github.com/kickingvegas/casual), its menus are often on `C-o`. This gives the sidebar the same key:
+
+```elisp
+(keymap-set emacs-widgets-sidebar-map "C-o" #'emacs-widgets-sidebar-open-menu)
+```
+
+To change the menu or the buttons, set `emacs-widgets-sidebar-menu` or `emacs-widgets-sidebar-buttons`. If you do not want buttons, set the second to `nil`.
 
 ### Choose the folders
 
@@ -62,7 +74,7 @@ The sidebar follows the project until you choose a folder yourself. These comman
 | `emacs-widgets-sidebar-remove-folder` | Take a folder out. Its files stay on the disk. |
 | `emacs-widgets-sidebar-follow-project` | Follow the project again. |
 
-From the menu, Open Folder and Add Folder ask with the folder window of macOS. From the keyboard, they ask in the minibuffer.
+From the keyboard, the first two ask in the minibuffer.
 
 ### Use the keyboard
 
@@ -82,7 +94,7 @@ The keys are the keys of Dired, with the same prefix arguments:
 | `+`, `C-x C-f`, `C-x C-q` | Create a folder, open or create a file, edit the name in its row. |
 | `$`, `M-$`, `s`, `g`, `C-x M-o` | Close a folder, close all, sort by date, read again, show hidden names. |
 | `q`, `C-g` | Go back to the text. |
-| `?` | List all the keys. |
+| `?`, `h` | Open the menu, list all the keys. |
 
 If files are marked, a command acts on them. If not, it acts on the selected file. Files in closed folders do not count. The commands for files are the commands of Dired itself, so they ask the same questions.
 

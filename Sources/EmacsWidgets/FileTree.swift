@@ -6,9 +6,7 @@ import UniformTypeIdentifiers
 final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTextFieldDelegate,
     NSMenuDelegate
 {
-    typealias Request = (SidebarEvent.Action, _ path: String, _ destination: String?) -> Void
-
-    private let request: Request
+    private let frameID: String
     private let outline = FileOutlineView()
     /// The folders at the top level, each with its own tree below.
     private var roots: [FileNode] = []
@@ -17,6 +15,8 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
     private var trees: [String: FileNode] = [:]
     private var hidden: [String] = []
     private var isByDate = false
+    private var menuItems: [SidebarItemSpec] = []
+    private var buttonItems: [SidebarItemSpec] = []
     /// Whether the user chose the roots. If not, they follow the project.
     private var isPinned = false
     private var watchers: [FolderWatcher] = []
@@ -26,8 +26,8 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
     private var edited: FileNode?
     private var isEditCancelled = false
 
-    init(request: @escaping Request) {
-        self.request = request
+    init(frameID: String) {
+        self.frameID = frameID
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -48,7 +48,7 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         outline.target = self
         outline.action = #selector(clicked)
         outline.doubleAction = #selector(doubleClicked)
-        outline.onChevron = { [weak self] in self?.request(.focus, "", nil) }
+        outline.onChevron = { [weak self] in self?.send(.focus) }
         outline.menu = NSMenu()
         outline.menu?.delegate = self
         outline.setAccessibilityLabel("Files")
@@ -69,6 +69,8 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         isByDate = spec.byDate
         file = spec.file
         isPinned = spec.pinned
+        menuItems = spec.menu
+        buttonItems = spec.buttons
         if isNewTree || watchers.isEmpty {
             endEdit(cancelled: true)
             roots = spec.roots.map { path in
@@ -215,12 +217,21 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         let node = item as! FileNode
         let identifier = NSUserInterfaceItemIdentifier(isRoot(node) ? "root" : "file")
         let cell = outline.makeView(withIdentifier: identifier, owner: self) as? FileCell
-            ?? FileCell(identifier: identifier, hasImage: !isRoot(node), delegate: self)
+            ?? makeCell(identifier, isRoot: isRoot(node))
         cell.mark = node.mark
+        cell.hasChevron = isRoot(node) && roots.count > 1
         cell.textField?.stringValue = node.name
         cell.textField?.isEditable = false
         cell.imageView?.image = NSImage(systemSymbolName: Self.symbol(for: node), accessibilityDescription: nil)
         cell.toolTip = node.path
+        return cell
+    }
+
+    private func makeCell(_ identifier: NSUserInterfaceItemIdentifier, isRoot: Bool) -> FileCell {
+        let cell = FileCell(identifier: identifier, hasImage: !isRoot, delegate: self)
+        if isRoot {
+            cell.hoverButtons = buttonItems.map { HoverButton($0, target: self, action: #selector(pressed)) }
+        }
         return cell
     }
 
@@ -239,12 +250,16 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
     @objc private func clicked() {
         let node = outline.item(atRow: outline.clickedRow) as? FileNode
         if let node, node.isDirectory { toggle(node) }
-        if let node, !node.isDirectory { request(.show, node.path, nil) } else { request(.focus, "", nil) }
+        if let node, !node.isDirectory { send(.show, node.path) } else { send(.focus) }
     }
 
     @objc private func doubleClicked() {
         guard let node = outline.item(atRow: outline.clickedRow) as? FileNode else { return }
-        if node.isDirectory { toggle(node) } else { request(.open, node.path, nil) }
+        if node.isDirectory { toggle(node) } else { send(.open, node.path) }
+    }
+
+    private func send(_ action: SidebarEvent.Action, _ path: String = "", to: String? = nil, only: Bool? = nil) {
+        Channel.send(SidebarEvent(frame: frameID, action: action, path: path, to: to, only: only))
     }
 
     private func toggle(_ node: FileNode) { setExpanded(node, !outline.isItemExpanded(node)) }
@@ -257,7 +272,7 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
     /// What the keys do. Emacs reads the keys, because it always has the
     /// keyboard, and its keymap calls these.
     enum Command: String {
-        case focus, unfocus, move, first, last, enter, leave, up, toggle, fold, rename, reload
+        case focus, unfocus, move, first, last, enter, leave, up, toggle, fold, rename, reload, menu
         case foldAll = "fold-all"
         case unmarkAll = "unmark-all"
         case pageDown = "page-down"
@@ -351,6 +366,10 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         case .newFile: editNew(isDirectory: false, beside: selected)
         case .newFolder: editNew(isDirectory: true, beside: selected)
         case .reload: reload()
+        case .menu:
+            // Lisp waits for this call, so the menu opens after it. A block on
+            // the main queue would stop that queue until the menu closes.
+            RunLoop.main.perform { [weak self] in self?.openMenu() }
         }
     }
 
@@ -363,41 +382,59 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
 
     // MARK: Menu
 
+    /// A click on a marked file means all the marked files, as a click in a
+    /// selection does on the Mac. A click elsewhere means that row alone.
     func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        func add(_ title: String, _ symbol: String, _ action: @escaping () -> Void) {
-            let item = ActionMenuItem(title: title, action: action)
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            menu.addItem(item)
+        guard let node = outline.item(atRow: outline.clickedRow) as? FileNode ?? roots.first else { return }
+        fill(menu, for: node, withMarks: node.mark == .marked)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) { MenuKeys.begin(menu) }
+
+    func menuDidClose(_ menu: NSMenu) { MenuKeys.end() }
+
+    /// Open the menu on the selected row, for the keyboard.
+    private func openMenu() {
+        guard let selected else { return }
+        let menu = NSMenu()
+        fill(menu, for: selected, withMarks: true)
+        let cell = outline.frameOfCell(atColumn: 0, row: outline.selectedRow)
+        MenuKeys.open(menu, at: NSPoint(x: cell.minX, y: cell.maxY + 2), in: outline)
+    }
+
+    private func fill(_ menu: NSMenu, for node: FileNode, withMarks: Bool) {
+        let shown = (0..<outline.numberOfRows).compactMap { outline.item(atRow: $0) as? FileNode }
+        let marked = withMarks ? shown.filter { $0.mark == .marked } : []
+        let nodes = marked.isEmpty ? [node] : marked
+        var has: Set<SidebarItemSpec.Need> = []
+        if !nodes.contains(where: isRoot) {
+            has.insert(.files)
+            if nodes.count == 1 { has.insert(.file) }
         }
-        if let node = outline.item(atRow: outline.clickedRow) as? FileNode ?? roots.first {
-            add("New File", "doc.badge.plus") { [weak self] in self?.editNew(isDirectory: false, beside: node) }
-            add("New Folder", "folder.badge.plus") { [weak self] in self?.editNew(isDirectory: true, beside: node) }
-            menu.addItem(.separator())
-            if !isRoot(node) {
-                add("Rename", "pencil") { [weak self] in self?.edit(node) }
-                add("Move to Bin", "trash") { [weak self] in self?.request(.trash, node.path, nil) }
-                menu.addItem(.separator())
-            }
-            add("Reveal in Finder", "finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: node.path)])
-            }
-            add("Copy Path", "document.on.document") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(node.path, forType: .string)
-            }
-            menu.addItem(.separator())
-            if isPinned, isRoot(node) {
-                add("Remove from Sidebar", "minus.circle") { [weak self] in
-                    self?.request(.removeFolder, node.path, nil)
-                }
-            }
+        if nodes.count == 1, !nodes[0].isDirectory { has.insert(.document) }
+        if nodes.count == 1, isRoot(nodes[0]) { has.formUnion(isPinned ? [.top, .root] : [.top]) }
+        if shown.contains(where: { $0.mark != nil }) { has.insert(.marks) }
+        if shown.contains(where: { $0.mark == .flagged }) { has.insert(.flags) }
+        let title = nodes.count == 1 ? nodes[0].name : "\(nodes.count) Marked Files"
+        menu.fill(menuItems, for: SidebarTarget(title: title, has: has)) { [weak self] command in
+            self?.choose(command, on: node, only: marked.isEmpty)
         }
-        add("Open Folder…", "folder") { [weak self] in self?.request(.openFolder, "", nil) }
-        add("Add Folder…", "plus.circle") { [weak self] in self?.request(.addFolder, "", nil) }
-        if isPinned {
-            add("Follow Project", "location") { [weak self] in self?.request(.followProject, "", nil) }
-        }
+    }
+
+    /// Run a command of Lisp on a row, which it knows as the selected one.
+    private func choose(_ command: String, on node: FileNode, only: Bool) {
+        select(row: outline.row(forItem: node))
+        send(.command, command, only: only)
+    }
+
+    @objc private func pressed(_ button: HoverButton) {
+        guard let node = outline.item(atRow: outline.row(for: button)) as? FileNode,
+              let command = button.spec.command
+        else { return }
+        guard command == "emacs-widgets-sidebar-open-menu" else { return choose(command, on: node, only: true) }
+        let menu = NSMenu()
+        fill(menu, for: node, withMarks: false)
+        MenuKeys.open(menu, at: NSPoint(x: 0, y: button.isFlipped ? button.bounds.maxY + 4 : -4), in: button)
     }
 
     // MARK: Names
@@ -453,9 +490,9 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         if node.isPlaceholder, let folder = node.parent {
             folder.removePlaceholder()
             outline.removeItems(at: [0], inParent: folder)
-            if !isUnchanged { request(node.isDirectory ? .newFolder : .newFile, folder.childPath(name), nil) }
+            if !isUnchanged { send(node.isDirectory ? .newFolder : .newFile, folder.childPath(name)) }
         } else if !isUnchanged, let folder = node.parent {
-            request(.rename, node.path, folder.childPath(name))
+            send(.rename, node.path, to: folder.childPath(name))
         }
         // The disk may have changed while the name was open.
         DispatchQueue.main.async { [weak self] in
@@ -499,7 +536,47 @@ private final class FileOutlineView: NSOutlineView {
 private final class FileCell: NSTableCellView {
     private let badge = NSImageView()
 
+    private let stack = NSStackView()
+
+    private var trailing: NSLayoutConstraint!
+
     var mark: FileNode.Mark? { didSet { showMark() } }
+
+    /// If there are several roots, macOS shows a chevron at the right of each
+    /// one while the pointer is over it. The buttons must not be under it.
+    var hasChevron = false { didSet { trailing.constant = hasChevron ? -26 : -4 } }
+
+    var hoverButtons: [NSButton] = [] {
+        didSet {
+            oldValue.forEach { $0.removeFromSuperview() }
+            for button in hoverButtons {
+                button.isHidden = true
+                stack.addArrangedSubview(button)
+                stack.setCustomSpacing(0, after: button)
+            }
+            updateTrackingAreas()
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        guard !hoverButtons.isEmpty else { return }
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { showButtons(true) }
+
+    override func mouseExited(with event: NSEvent) { showButtons(false) }
+
+    private func showButtons(_ isShown: Bool) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            context.allowsImplicitAnimation = true
+            hoverButtons.forEach { $0.isHidden = !isShown }
+        }
+    }
 
     override var backgroundStyle: NSView.BackgroundStyle { didSet { showMark() } }
 
@@ -519,13 +596,14 @@ private final class FileCell: NSTableCellView {
             imageView = image
             views.insert(image, at: 0)
         }
-        let stack = NSStackView(views: views)
+        views.forEach(stack.addArrangedSubview)
         stack.spacing = 5
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
+        trailing = stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            trailing,
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         showMark()
@@ -577,18 +655,4 @@ private final class NameField: NSTextField {
         }
         return true
     }
-}
-
-private final class ActionMenuItem: NSMenuItem {
-    private let handler: () -> Void
-
-    init(title: String, action: @escaping () -> Void) {
-        handler = action
-        super.init(title: title, action: #selector(run), keyEquivalent: "")
-        target = self
-    }
-
-    @available(*, unavailable) required init(coder: NSCoder) { fatalError() }
-
-    @objc private func run() { handler() }
 }

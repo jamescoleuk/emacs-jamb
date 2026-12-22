@@ -26,6 +26,7 @@
 ;;; Code:
 
 (require 'map)
+(eval-when-compile (require 'cl-lib))
 (require 'seq)
 
 (require 'subr-x)
@@ -63,7 +64,7 @@ Elpaca loads a compiled copy from another folder, which links to the source.")
   "The release whose compiled module this code works with.")
 
 (defconst emacs-widgets--module-checksum
-  "255f940984bf6440072cfda55b35073cc63fe0c2e281a0c83674f3a546b64b08"
+  "48585fa83e184a8da3120d8fc59b30d1f57c6fa32b7065c5d41d091356c3c98f"
   "The SHA-256 checksum of that module.  `make stamp' writes it.")
 
 (defun emacs-widgets--release-file ()
@@ -253,6 +254,91 @@ The last two are the lock and auto-save files that Emacs makes."
   "How wide a new sidebar is, in pixels.  Drag its edge to change one."
   :type 'natnum)
 
+(defcustom emacs-widgets-sidebar-menu
+  '((:label "Open" :symbol "arrow.up.forward" :command emacs-widgets-sidebar-open :needs document)
+    (:label "Open in Other Window" :symbol "rectangle.split.2x1"
+            :command emacs-widgets-sidebar-open-other-window :needs document)
+    (:label "Open in Default App" :symbol "arrow.up.forward.app"
+            :command emacs-widgets-sidebar-do-open :needs files)
+    separator
+    (:label "New File" :symbol "doc.badge.plus" :command emacs-widgets-sidebar-new-file)
+    (:label "New Folder" :symbol "folder.badge.plus" :command emacs-widgets-sidebar-new-folder)
+    separator
+    (:label "Rename" :symbol "pencil" :command emacs-widgets-sidebar-edit-name :needs file)
+    (:label "Move To…" :symbol "folder" :command emacs-widgets-sidebar-do-rename :needs files)
+    (:label "Copy To…" :symbol "plus.square.on.square" :command emacs-widgets-sidebar-do-copy :needs files)
+    (:label "Compress" :symbol "archivebox" :command emacs-widgets-sidebar-do-compress :needs files)
+    (:label "Move to Bin" :symbol "trash" :command emacs-widgets-sidebar-trash :needs files)
+    separator
+    (:label "Reveal in Finder" :symbol "finder" :command emacs-widgets-sidebar-reveal-in-finder)
+    (:label "Copy Name" :symbol "character.cursor.ibeam" :command emacs-widgets-sidebar-copy-name)
+    (:label "Copy Path" :symbol "document.on.document" :command emacs-widgets-sidebar-copy-path)
+    separator
+    (:label "Mark" :symbol "checkmark.circle" :items
+            ((:label "Mark" :command emacs-widgets-sidebar-mark :needs files)
+             (:label "Unmark" :command emacs-widgets-sidebar-unmark :needs files)
+             (:label "Unmark All" :command emacs-widgets-sidebar-unmark-all :needs marks)
+             (:label "Invert Marks" :command emacs-widgets-sidebar-toggle-marks)
+             separator
+             (:label "Mark Folders" :command emacs-widgets-sidebar-mark-folders)
+             (:label "Mark by Extension…" :command emacs-widgets-sidebar-mark-extension)
+             (:label "Mark by Name…" :command emacs-widgets-sidebar-mark-regexp)
+             (:label "Mark by Content…" :command emacs-widgets-sidebar-mark-containing)
+             separator
+             (:label "Flag for Bin" :command emacs-widgets-sidebar-flag :needs files)
+             (:label "Move Flagged to Bin" :command emacs-widgets-sidebar-trash-flagged :needs flags)))
+    (:label "Tools" :symbol "wrench.and.screwdriver" :items
+            ((:label "Shell Command…" :command emacs-widgets-sidebar-do-shell-command)
+             (:label "Search…" :command emacs-widgets-sidebar-do-find-regexp)
+             (:label "Search and Replace…" :command emacs-widgets-sidebar-do-find-regexp-and-replace)
+             (:label "Compare With…" :command emacs-widgets-sidebar-diff :needs document)
+             separator
+             (:label "Permissions…" :command emacs-widgets-sidebar-do-chmod :needs files)
+             (:label "Date…" :command emacs-widgets-sidebar-do-touch :needs files)
+             (:label "Symbolic Link In…" :command emacs-widgets-sidebar-do-symlink :needs files)))
+    (:label "View" :symbol "eye" :needs top :items
+            ((:label "Sort by Date" :command emacs-widgets-sidebar-sort
+                     :on emacs-widgets--sidebar-by-date-p)
+             (:label "Show Hidden Files" :command emacs-widgets-sidebar-toggle-hidden
+                     :on emacs-widgets--sidebar-shows-hidden-p)
+             separator
+             (:label "Close All Folders" :command emacs-widgets-sidebar-fold-all)
+             (:label "Reload" :command emacs-widgets-sidebar-reload)))
+    separator
+    (:label "Remove from Sidebar" :symbol "minus.circle"
+            :command emacs-widgets-sidebar-remove-folder :needs root)
+    (:label "Open Folder…" :symbol "folder" :command emacs-widgets-sidebar-open-folder :needs top)
+    (:label "Add Folder…" :symbol "plus.circle" :command emacs-widgets-sidebar-add-folder :needs top)
+    (:label "Follow Project" :symbol "location" :command emacs-widgets-sidebar-follow-project
+            :needs top :on emacs-widgets--sidebar-follows-p))
+  "The menu of the sidebar: plists, and `separator' for a line.
+A right-click opens it, and so does `emacs-widgets-sidebar-open-menu'.
+A plist takes these properties:
+  :label    the text of the item
+  :symbol   the name of an SF Symbol, Apple's icon set
+  :command  the command to run
+  :items    in place of a command, the items of a submenu
+  :help     the tooltip
+  :on       a function that gets the frame and returns whether the item
+            has a checkmark
+  :needs    what the item acts on.  If that is not there, the menu does
+            not show the item.  It is `document' (one file, not a
+            folder), `file' (one file or folder), `files' (one or more),
+            `top' (a folder at the top), `root' (one that you chose),
+            `marks' or `flags'."
+  :type '(repeat sexp))
+
+(defcustom emacs-widgets-sidebar-buttons
+  '((:label "New File" :symbol "doc.badge.plus" :command emacs-widgets-sidebar-new-file)
+    (:label "New Folder" :symbol "folder.badge.plus" :command emacs-widgets-sidebar-new-folder)
+    (:label "More" :symbol "ellipsis" :command emacs-widgets-sidebar-open-menu))
+  "Buttons that show while the pointer is over the name of a project.
+They have the form of `emacs-widgets-sidebar-menu'.  If this is nil,
+there are none."
+  :type '(repeat sexp))
+
+(defvar emacs-widgets-sidebar-map)
+
 (defvar emacs-widgets--sidebar-hold nil
   "While the keys act on a sidebar, its frame and the function that ends this.")
 
@@ -266,6 +352,69 @@ The last two are the lock and auto-save files that Emacs makes."
    (emacs-widgets--frame-id (emacs-widgets--sidebar-frame)) command (or count 1)))
 
 ;; What it shows
+
+(defun emacs-widgets--sidebar-by-date-p (frame)
+  "Whether the sidebar of FRAME sorts its files by date."
+  (frame-parameter frame 'emacs-widgets-sidebar-by-date))
+
+(defun emacs-widgets--sidebar-shows-hidden-p (frame)
+  "Whether the sidebar of FRAME shows hidden files."
+  (frame-parameter frame 'emacs-widgets-sidebar-show-hidden))
+
+(defun emacs-widgets--sidebar-follows-p (frame)
+  "Whether the sidebar of FRAME follows the project."
+  (not (frame-parameter frame 'emacs-widgets-sidebar-folders)))
+
+(defun emacs-widgets--sidebar-keys (command)
+  "The keys of COMMAND in the sidebar, the one that its keymap names first first."
+  (nreverse
+   (mapcan (lambda (key)
+             (if (eq (aref key 0) 'remap) (where-is-internal (aref key 1)) (list key)))
+           ;; A list of keymaps keeps the slow search of the global keymap out.
+           (where-is-internal command (list emacs-widgets-sidebar-map) nil nil t))))
+
+(defun emacs-widgets--sidebar-key (keys)
+  "The first of KEYS that a menu can show, as an alist for JSON, or nil.
+A menu of the Mac has room for one key, and not for a sequence."
+  (when-let* ((key (seq-some (lambda (key)
+                               (and (length= key 1) (characterp (event-basic-type (aref key 0))) (aref key 0)))
+                             keys)))
+    (let ((modifiers (event-modifiers key)))
+      `((key . ,(char-to-string (if (memq key '(?\r ?\t)) key
+                                  (if (equal modifiers '(shift)) key (event-basic-type key)))))
+        (modifiers . ,(vconcat
+                       (unless (memq key '(?\r ?\t))
+                         (seq-keep (lambda (modifier)
+                                     (pcase modifier
+                                       ('control "control")
+                                       ('super "command")
+                                       ('meta (if (eq (bound-and-true-p ns-command-modifier) 'meta)
+                                                  "command" "option"))))
+                                   modifiers))))))))
+
+(defun emacs-widgets--sidebar-item (item frame)
+  "ITEM of the menu or the buttons of FRAME as an alist for JSON."
+  (if (eq item 'separator)
+      (make-hash-table)
+    (let* ((label (plist-get item :label))
+           (command (plist-get item :command))
+           (keys (and command (emacs-widgets--sidebar-keys command)))
+           (on (plist-get item :on))
+           (items (plist-get item :items)))
+      (seq-filter #'cdr
+                  `((label . ,label)
+                    (symbol . ,(plist-get item :symbol))
+                    (help . ,(or (plist-get item :help)
+                                 (and keys (format "%s (%s)" label (key-description (car keys))))))
+                    (command . ,(and command (symbol-name command)))
+                    (key . ,(emacs-widgets--sidebar-key keys))
+                    (needs . ,(and (plist-get item :needs) (symbol-name (plist-get item :needs))))
+                    (on . ,(and on (funcall on frame) t))
+                    (items . ,(and items (emacs-widgets--sidebar-items items frame))))))))
+
+(defun emacs-widgets--sidebar-items (items frame)
+  "ITEMS of the menu or the buttons of FRAME as a vector for JSON."
+  (vconcat (mapcar (lambda (item) (emacs-widgets--sidebar-item item frame)) items)))
 
 (defun emacs-widgets--sidebar-place (frame)
   "The project and the file of FRAME, as (ROOT . FILE).
@@ -303,10 +452,12 @@ selected window has no local folder of its own."
         `((visible . ,(if visible t :false))
           (width . ,emacs-widgets-sidebar-width)
           (roots . ,(vconcat (emacs-widgets--sidebar-roots frame)))
-          (pinned . ,(if (frame-parameter frame 'emacs-widgets-sidebar-folders) t :false))
+          (pinned . ,(if (emacs-widgets--sidebar-follows-p frame) :false t))
           ,@(and file `((file . ,file)))
-          (byDate . ,(if (frame-parameter frame 'emacs-widgets-sidebar-by-date) t :false))
-          (hidden . ,(if (frame-parameter frame 'emacs-widgets-sidebar-show-hidden) []
+          (menu . ,(emacs-widgets--sidebar-items emacs-widgets-sidebar-menu frame))
+          (buttons . ,(emacs-widgets--sidebar-items emacs-widgets-sidebar-buttons frame))
+          (byDate . ,(if (emacs-widgets--sidebar-by-date-p frame) t :false))
+          (hidden . ,(if (emacs-widgets--sidebar-shows-hidden-p frame) []
                        (vconcat emacs-widgets-sidebar-hidden)))))))))
 
 (defvar emacs-widgets--sidebar-timer nil "Waits to update the sidebars.")
@@ -450,7 +601,8 @@ multiplies it."
  (emacs-widgets-sidebar-edit-name "rename" 1 "Edit the name of the selected file or folder in its row.")
  (emacs-widgets-sidebar-new-file "new-file" 1 "Create a file in the selected folder.")
  (emacs-widgets-sidebar-new-folder "new-folder" 1 "Create a folder in the selected folder.")
- (emacs-widgets-sidebar-reload "reload" 1 "Read the files in the sidebar again."))
+ (emacs-widgets-sidebar-reload "reload" 1 "Read the files in the sidebar again.")
+ (emacs-widgets-sidebar-open-menu "menu" 1 "Open the menu of the sidebar on the selected row."))
 
 (defun emacs-widgets--sidebar-rows ()
   "The rows of the sidebar, from the top.
@@ -623,6 +775,12 @@ TEST is a form that can use `path', and `answer' if there is a PROMPT."
 
 ;; Files
 
+(defvar emacs-widgets--sidebar-choice nil
+  "How the menu chose the current command, or nil if it did not.
+It is `one' if the command acts on the selected file and not on the
+marked ones, and `all' if it does not matter.  A choice from a menu is
+clear, so the command does not ask whether to do it.")
+
 (defun emacs-widgets--sidebar-files (&optional arg)
   "The paths a command acts on: the marked files, or else the selected one.
 As in Dired, a number ARG means the next ARG files, any other ARG means
@@ -632,7 +790,8 @@ the selected file, and files in closed folders do not count."
     (mapcar (lambda (row) (directory-file-name (alist-get 'path row)))
             (cond ((and (integerp arg) (< arg 0)) (seq-subseq rows (max 0 (+ at arg)) at))
                   ((integerp arg) (seq-take (nthcdr at rows) arg))
-                  ((and (not arg) (seq-filter (lambda (row) (equal (alist-get 'mark row) "*")) rows)))
+                  ((and (not arg) (not (eq emacs-widgets--sidebar-choice 'one))
+                        (seq-filter (lambda (row) (equal (alist-get 'mark row) "*")) rows)))
                   (t (list (nth at rows)))))))
 
 (defun emacs-widgets--sidebar-refuse-roots (files)
@@ -685,9 +844,10 @@ FUNCTION shows the file.  Without it, that is `find-file'."
   (require 'dired)
   (emacs-widgets--sidebar-refuse-roots files)
   (let ((names (mapcar #'emacs-widgets--sidebar-name files)))
-    (when (emacs-widgets--sidebar-ask
-           #'dired-mark-pop-up nil 'delete names #'y-or-n-p
-           (format "Move %s to the Bin? " (dired-mark-prompt nil names)))
+    (when (or emacs-widgets--sidebar-choice
+              (emacs-widgets--sidebar-ask
+               #'dired-mark-pop-up nil 'delete names #'y-or-n-p
+               (format "Move %s to the Bin? " (dired-mark-prompt nil names))))
       (dolist (file files)
         ;; A folder takes the files below it along.
         (when (or (file-exists-p file) (file-symlink-p file)) (emacs-widgets--sidebar-trash file)))
@@ -726,9 +886,25 @@ the paths below the folder at the top of the sidebar."
     (kill-new text)
     (message "%s" text)))
 
+(defun emacs-widgets-sidebar-copy-path ()
+  "Copy the whole paths of the marked files, or else of the selected one."
+  (interactive)
+  (emacs-widgets-sidebar-copy-name 0))
+
+(defun emacs-widgets-sidebar-reveal-in-finder ()
+  "Show the marked files, or else the selected one, in the Finder."
+  (interactive)
+  (apply #'call-process "open" nil 0 nil "-R" (emacs-widgets--sidebar-files)))
+
 ;; Commands of Dired
 
+(defun emacs-widgets--sidebar-read-target (prompt folder _operation arg files &rest _)
+  "Ask for a folder with the window of the Mac, for a command from the menu.
+PROMPT, FOLDER, ARG and FILES are as in `dired-mark-read-file-name'."
+  (read-directory-name (format prompt (dired-mark-prompt arg files)) folder nil t))
+
 (defvar dired-mode-hook)
+(defvar dired-no-confirm)
 (defvar dired-after-readin-hook)
 (defvar dired-before-readin-hook)
 
@@ -759,7 +935,14 @@ If STAY, the keys act on the sidebar again afterwards."
     (let ((buffer (emacs-widgets--sidebar-dired-buffer files)))
       (unwind-protect
           (emacs-widgets--sidebar-ask
-           (lambda () (with-current-buffer buffer (call-interactively command))))
+           (lambda ()
+             (with-current-buffer buffer
+               (if (not emacs-widgets--sidebar-choice)
+                   (call-interactively command)
+                 (cl-letf (((symbol-function 'dired-mark-read-file-name)
+                            #'emacs-widgets--sidebar-read-target)
+                           (dired-no-confirm t))
+                   (call-interactively command))))))
         (when (buffer-live-p buffer) (kill-buffer buffer))
         (emacs-widgets--sidebar-do "reload")))))
 
@@ -919,8 +1102,8 @@ With a number ARG, call it on the next ARG files instead." command)
   "l" #'emacs-widgets-sidebar-reload
   "s" #'emacs-widgets-sidebar-sort
   "C-x M-o" #'emacs-widgets-sidebar-toggle-hidden
+  "?" #'emacs-widgets-sidebar-open-menu
   "h" #'emacs-widgets-sidebar-help
-  "?" #'emacs-widgets-sidebar-help
   "q" #'emacs-widgets-sidebar-quit
   "C-g" #'emacs-widgets-sidebar-quit)
 
@@ -988,9 +1171,10 @@ A buffer with changes that are not saved stays."
 (defun emacs-widgets-sidebar-run (event)
   "Do what EVENT, from the sidebar, asks for in its frame."
   (interactive "e")
-  (pcase-let ((`(,_ ,frame ,(map action path to)) event))
+  (pcase-let ((`(,_ ,frame ,(map action path to only)) event))
     (when (frame-live-p frame)
-      (select-frame-set-input-focus frame)
+      ;; This brings Emacs to the front, so do it only if there is a need.
+      (unless (eq frame (selected-frame)) (select-frame-set-input-focus frame))
       (unwind-protect
           (pcase-exhaustive action
             ("focus" (emacs-widgets--sidebar-grab))
@@ -999,11 +1183,10 @@ A buffer with changes that are not saved stays."
             ("new-file" (make-empty-file path t) (emacs-widgets--sidebar-visit #'find-file path))
             ("new-folder" (make-directory path t))
             ("rename" (require 'dired-aux) (dired-rename-file path to nil))
-            ("trash" (emacs-widgets--sidebar-trash path))
-            ("open-folder" (call-interactively #'emacs-widgets-sidebar-open-folder))
-            ("add-folder" (call-interactively #'emacs-widgets-sidebar-add-folder))
-            ("remove-folder" (emacs-widgets-sidebar-remove-folder path))
-            ("follow-project" (emacs-widgets-sidebar-follow-project)))
+            ("command"
+             (emacs-widgets--sidebar-grab)
+             (let ((emacs-widgets--sidebar-choice (if (eq only t) 'one 'all)))
+               (call-interactively (intern path)))))
         (emacs-widgets--sidebar-do "reload")))))
 
 (keymap-global-set "<emacs-widgets-sidebar>" #'emacs-widgets-sidebar-run)
