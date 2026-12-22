@@ -42,17 +42,56 @@ Elpaca loads a compiled copy from another folder, which links to the source.")
 
 ;;; Module and channel
 
+(defconst emacs-widgets--module-version "0.1.0"
+  "The release whose compiled module this code works with.")
+
+(defconst emacs-widgets--module-checksum
+  "ab37d60f204bf60d44e920a005cc65ffe9613e096b6681b2f408924f6d6eb4cf"
+  "The SHA-256 checksum of that module.  `make stamp' writes it.")
+
+(defun emacs-widgets--release-file ()
+  "Where the module from the release goes."
+  (expand-file-name (format "emacs-widgets-module-%s.dylib" emacs-widgets--module-version)
+                    emacs-widgets--directory))
+
+(defun emacs-widgets--module-file ()
+  "The module to load: your own build if there is one, else the release."
+  (let ((built (expand-file-name "emacs-widgets-module.dylib" emacs-widgets--directory)))
+    (if (file-exists-p built) built (emacs-widgets--release-file))))
+
+(defun emacs-widgets-install-module ()
+  "Download the compiled module from its GitHub release.
+Keep it only if its checksum is the one in this file."
+  (interactive)
+  (let ((url (format "https://github.com/jamescoleuk/emacs-widgets/releases/download/v%s/emacs-widgets-module.dylib"
+                     emacs-widgets--module-version))
+        (partial (concat (emacs-widgets--release-file) ".part")))
+    (message "Downloading the emacs-widgets module...")
+    (unwind-protect
+        (with-temp-buffer
+          (set-buffer-multibyte nil)
+          (unless (eq 0 (call-process "curl" nil t nil "--fail" "--location" "--silent"
+                                      "--show-error" "--max-time" "30" "--output" partial url))
+            (error "Cannot download the emacs-widgets module: %s" (string-trim (buffer-string))))
+          (erase-buffer)
+          (insert-file-contents-literally partial)
+          (unless (equal (secure-hash 'sha256 (current-buffer)) emacs-widgets--module-checksum)
+            (error "The downloaded emacs-widgets module does not match its checksum"))
+          (rename-file partial (emacs-widgets--release-file) t))
+      (when (file-exists-p partial) (delete-file partial)))
+    (message "Downloading the emacs-widgets module...done")))
+
 (defvar emacs-widgets--process nil "The pipe that carries clicks from Swift.")
 
 (defun emacs-widgets--start ()
-  "Load the module and open its channel, unless that is already done."
+  "Load the module and open its channel, unless that is already done.
+Download the module first if it is not here yet."
   (unless (featurep 'ns)
     (user-error "The widgets need the GUI Emacs for the Mac"))
   (unless (fboundp 'emacs-widgets--connect)
-    (let ((module (expand-file-name "emacs-widgets-module.dylib" emacs-widgets--directory)))
-      (unless (file-exists-p module)
-        (user-error "The module is not built: run `make' in %s" emacs-widgets--directory))
-      (module-load module)))
+    (unless (file-exists-p (emacs-widgets--module-file))
+      (emacs-widgets-install-module))
+    (module-load (emacs-widgets--module-file)))
   (unless (process-live-p emacs-widgets--process)
     (setq emacs-widgets--process
           (make-pipe-process :name "emacs-widgets" :buffer nil :noquery t

@@ -1,4 +1,7 @@
 .build/
 .claude/
+*.dylib
+*.dylib.new
+*.dylib.part
 *.elc
 *-autoloads.el
