@@ -9,6 +9,13 @@ final class FileNode {
     private(set) var children: [FileNode] = []
     private(set) var isLoaded = false
     var isExpanded = false
+    /// The marks of Dired: files to act on, and files to delete.
+    enum Mark: String, Codable {
+        case marked = "*"
+        case flagged = "D"
+    }
+    var mark: Mark?
+    private var modified = 0.0
     /// A row for a file that does not exist until it gets a name.
     let isPlaceholder: Bool
 
@@ -22,22 +29,26 @@ final class FileNode {
     }
 
     /// Read the folder. Files that are still there keep their nodes.
-    func load(hiding hidden: [String]) {
+    func load(hiding hidden: [String], byDate: Bool) {
         let known = Dictionary(children.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         let names = (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []
         children = names
             .filter { name in !hidden.contains { fnmatch($0, name, 0) == 0 } }
             .map { name in
                 let path = childPath(name)
-                var isDirectory: ObjCBool = false
+                var info = stat()
                 // This follows a link, so a link to a folder opens like one.
-                FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
-                if let old = known[path], old.isDirectory == isDirectory.boolValue { return old }
-                return FileNode(path: path, isDirectory: isDirectory.boolValue, parent: self)
+                stat(path, &info)
+                let isDirectory = info.st_mode & S_IFMT == S_IFDIR
+                let old = known[path].flatMap { $0.isDirectory == isDirectory ? $0 : nil }
+                let node = old ?? FileNode(path: path, isDirectory: isDirectory, parent: self)
+                node.modified = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
+                return node
             }
             .sorted {
-                $0.isDirectory != $1.isDirectory
-                    ? $0.isDirectory : $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                if $0.isDirectory != $1.isDirectory { return $0.isDirectory }
+                if byDate, $0.modified != $1.modified { return $0.modified > $1.modified }
+                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
             }
         isLoaded = true
     }

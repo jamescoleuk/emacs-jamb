@@ -16,6 +16,7 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
     /// folders open as they were.
     private var trees: [String: FileNode] = [:]
     private var hidden: [String] = []
+    private var isByDate = false
     /// Whether the user chose the roots. If not, they follow the project.
     private var isPinned = false
     private var watchers: [FolderWatcher] = []
@@ -46,6 +47,8 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         outline.delegate = self
         outline.target = self
         outline.action = #selector(clicked)
+        outline.doubleAction = #selector(doubleClicked)
+        outline.onChevron = { [weak self] in self?.request(.focus, "", nil) }
         outline.menu = NSMenu()
         outline.menu?.delegate = self
         outline.setAccessibilityLabel("Files")
@@ -60,9 +63,10 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
     // MARK: What it shows
 
     func show(_ spec: SidebarSpec) {
-        let isNewTree = roots.map(\.path) != spec.roots || hidden != spec.hidden
+        let isNewTree = roots.map(\.path) != spec.roots || hidden != spec.hidden || isByDate != spec.byDate
         let isNewFile = file != spec.file
         hidden = spec.hidden
+        isByDate = spec.byDate
         file = spec.file
         isPinned = spec.pinned
         if isNewTree || watchers.isEmpty {
@@ -106,7 +110,7 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
     }
 
     private func load(_ node: FileNode) {
-        node.load(hiding: hidden)
+        node.load(hiding: hidden, byDate: isByDate)
         for child in node.children where child.isLoaded { load(child) }
     }
 
@@ -128,30 +132,36 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         // Moving the selection would close a name that is being edited.
         isFileMissing = edited != nil
         if isFileMissing { return }
-        // If one root is inside another, the nearest one has the file.
-        let holders = roots.filter { file.flatMap($0.components(to:)) != nil }
-        guard let file, let root = holders.max(by: { $0.path.count < $1.path.count }) else {
+        guard let file, holder(of: file) != nil else {
             outline.deselectAll(nil)
             return
         }
-        var node = root
-        for name in root.components(to: file)! {
+        isFileMissing = !reveal(file)
+        if isFileMissing { outline.deselectAll(nil) }
+    }
+
+    /// The root that has `path`. If one is inside another, that is the nearest.
+    private func holder(of path: String) -> FileNode? {
+        roots.filter { $0.path == path || $0.components(to: path) != nil }.max { $0.path.count < $1.path.count }
+    }
+
+    /// Open the folders above `path` and select it. False if it has no row.
+    func reveal(_ path: String) -> Bool {
+        guard var node = holder(of: path) else { return false }
+        for name in node.components(to: path) ?? [] {
             outline.expandItem(node)
-            guard let child = node.children.first(where: { $0.name == name }) else {
-                isFileMissing = true
-                outline.deselectAll(nil)
-                return
-            }
+            guard let child = node.children.first(where: { $0.name == name }) else { return false }
             node = child
         }
         select(row: outline.row(forItem: node))
+        return true
     }
 
     // MARK: Rows
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
         guard let node = item as? FileNode else { return roots.count }
-        if !node.isLoaded { node.load(hiding: hidden) }
+        if !node.isLoaded { node.load(hiding: hidden, byDate: isByDate) }
         return node.children.count
     }
 
@@ -173,6 +183,13 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
 
     func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool {
         roots.count > 1 || !isRoot(item)
+    }
+
+    /// A click below the last row leaves the selection as it is.
+    func outlineView(
+        _ outlineView: NSOutlineView, selectionIndexesForProposedSelection proposed: IndexSet
+    ) -> IndexSet {
+        proposed.isEmpty ? outline.selectedRowIndexes : proposed
     }
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
@@ -197,43 +214,13 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
     func outlineView(_ outlineView: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
         let node = item as! FileNode
         let identifier = NSUserInterfaceItemIdentifier(isRoot(node) ? "root" : "file")
-        let cell = outline.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView
-            ?? makeCell(identifier, hasImage: !isRoot(node))
+        let cell = outline.makeView(withIdentifier: identifier, owner: self) as? FileCell
+            ?? FileCell(identifier: identifier, hasImage: !isRoot(node), delegate: self)
+        cell.mark = node.mark
         cell.textField?.stringValue = node.name
         cell.textField?.isEditable = false
         cell.imageView?.image = NSImage(systemSymbolName: Self.symbol(for: node), accessibilityDescription: nil)
         cell.toolTip = node.path
-        return cell
-    }
-
-    private func makeCell(_ identifier: NSUserInterfaceItemIdentifier, hasImage: Bool) -> NSTableCellView {
-        let cell = NSTableCellView()
-        cell.identifier = identifier
-        let text = NameField(labelWithString: "")
-        text.lineBreakMode = .byTruncatingMiddle
-        text.delegate = self
-        text.translatesAutoresizingMaskIntoConstraints = false
-        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        cell.addSubview(text)
-        cell.textField = text
-        NSLayoutConstraint.activate([
-            text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            text.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
-        ])
-        guard hasImage else {
-            text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2).isActive = true
-            return cell
-        }
-        let image = NSImageView()
-        image.translatesAutoresizingMaskIntoConstraints = false
-        cell.addSubview(image)
-        cell.imageView = image
-        NSLayoutConstraint.activate([
-            image.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
-            image.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            image.widthAnchor.constraint(equalToConstant: 18),
-            text.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 5),
-        ])
         return cell
     }
 
@@ -250,6 +237,12 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
     // MARK: Clicks and commands
 
     @objc private func clicked() {
+        let node = outline.item(atRow: outline.clickedRow) as? FileNode
+        if let node, node.isDirectory { toggle(node) }
+        if let node, !node.isDirectory { request(.show, node.path, nil) } else { request(.focus, "", nil) }
+    }
+
+    @objc private func doubleClicked() {
         guard let node = outline.item(atRow: outline.clickedRow) as? FileNode else { return }
         if node.isDirectory { toggle(node) } else { request(.open, node.path, nil) }
     }
@@ -264,7 +257,9 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
     /// What the keys do. Emacs reads the keys, because it always has the
     /// keyboard, and its keymap calls these.
     enum Command: String {
-        case focus, unfocus, move, first, last, enter, leave, toggle, rename, reload
+        case focus, unfocus, move, first, last, enter, leave, up, toggle, fold, rename, reload
+        case foldAll = "fold-all"
+        case unmarkAll = "unmark-all"
         case pageDown = "page-down"
         case pageUp = "page-up"
         case newFile = "new-file"
@@ -280,8 +275,36 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
 
     private var selected: FileNode? { outline.item(atRow: outline.selectedRow) as? FileNode }
 
-    /// The selected file or folder. The path of a folder ends in a slash.
-    var selectedPath: String? { selected.map { $0.isDirectory ? $0.path + "/" : $0.path } }
+    /// What Lisp learns about a row. The path of a folder ends in a slash.
+    struct Row: Encodable {
+        let path: String
+        let mark: FileNode.Mark?
+        let root: Bool
+        let selected: Bool
+    }
+
+    var rows: [Row] {
+        (0..<outline.numberOfRows).compactMap { row in
+            guard let node = outline.item(atRow: row) as? FileNode else { return nil }
+            return Row(
+                path: node.isDirectory ? node.path + "/" : node.path, mark: node.mark, root: isRoot(node),
+                selected: row == outline.selectedRow)
+        }
+    }
+
+    /// Mark some rows, or take their marks away. The folders at the top have none.
+    func mark(rows: [Int], _ mark: FileNode.Mark?) {
+        for row in rows {
+            guard let node = outline.item(atRow: row) as? FileNode, !isRoot(node) else { continue }
+            node.mark = mark
+            (outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? FileCell)?.mark = mark
+        }
+    }
+
+    private func unmark(below node: FileNode) {
+        node.mark = nil
+        node.children.forEach(unmark)
+    }
 
     func perform(_ command: Command, count: Int) {
         let row = outline.selectedRow
@@ -310,7 +333,20 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
             } else if let parent = selected.parent {
                 move(to: outline.row(forItem: parent))
             }
+        case .up: if let parent = selected?.parent { move(to: outline.row(forItem: parent)) }
         case .toggle: if let selected { toggle(selected) }
+        case .fold:
+            guard let selected, let folder = selected.isDirectory ? selected : selected.parent else { return }
+            if folder !== selected { move(to: outline.row(forItem: folder)) }
+            toggle(folder)
+        case .foldAll:
+            var top = selected
+            while let node = top, !isRoot(node), let parent = node.parent, !isRoot(parent) { top = parent }
+            for root in roots { root.children.forEach { outline.collapseItem($0, collapseChildren: true) } }
+            if let top { move(to: outline.row(forItem: top)) }
+        case .unmarkAll:
+            roots.forEach(unmark)
+            mark(rows: Array(0..<outline.numberOfRows), nil)
         case .rename: if let selected { edit(selected) }
         case .newFile: editNew(isDirectory: false, beside: selected)
         case .newFolder: editNew(isDirectory: true, beside: selected)
@@ -431,7 +467,82 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
 /// Emacs keeps the keyboard even while its keys act on the tree. So every key
 /// reaches Emacs in the usual way, and a click here never takes the keyboard.
 private final class FileOutlineView: NSOutlineView {
+    var onChevron: () -> Void = {}
+
     override var acceptsFirstResponder: Bool { false }
+
+    /// The chevrons are buttons of their own, so a click on one is not a click
+    /// on its row.
+    override func makeView(withIdentifier identifier: NSUserInterfaceItemIdentifier, owner: Any?) -> NSView? {
+        let view = super.makeView(withIdentifier: identifier, owner: owner)
+        if identifier == NSOutlineView.disclosureButtonIdentifier, let button = view as? NSButton {
+            button.target = self
+            button.action = #selector(chevronClicked)
+        }
+        return view
+    }
+
+    @objc private func chevronClicked(_ button: NSButton) {
+        guard let item = item(atRow: row(for: button)) else { return }
+        let isOpen = isItemExpanded(item)
+        let hadSelection = selectedRow >= 0
+        if isOpen { animator().collapseItem(item) } else { animator().expandItem(item) }
+        // The selected row can go away with the folder that has it.
+        if hadSelection, selectedRow < 0 {
+            selectRowIndexes([row(forItem: item)], byExtendingSelection: false)
+        }
+        onChevron()
+    }
+}
+
+/// An icon, a name, and a badge if the file has a mark.
+private final class FileCell: NSTableCellView {
+    private let badge = NSImageView()
+
+    var mark: FileNode.Mark? { didSet { showMark() } }
+
+    override var backgroundStyle: NSView.BackgroundStyle { didSet { showMark() } }
+
+    init(identifier: NSUserInterfaceItemIdentifier, hasImage: Bool, delegate: NSTextFieldDelegate) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+        let text = NameField(labelWithString: "")
+        text.lineBreakMode = .byTruncatingMiddle
+        text.delegate = delegate
+        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        text.setContentHuggingPriority(.init(1), for: .horizontal)
+        textField = text
+        var views: [NSView] = [text, badge]
+        if hasImage {
+            let image = NSImageView()
+            image.widthAnchor.constraint(equalToConstant: 18).isActive = true
+            imageView = image
+            views.insert(image, at: 0)
+        }
+        let stack = NSStackView(views: views)
+        stack.spacing = 5
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        showMark()
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    private func showMark() {
+        badge.isHidden = mark == nil
+        guard let mark else { return }
+        let isFlagged = mark == .flagged
+        badge.image = NSImage(
+            systemSymbolName: isFlagged ? "trash.fill" : "checkmark.circle.fill",
+            accessibilityDescription: isFlagged ? "To delete" : "Marked")
+        badge.contentTintColor = backgroundStyle == .emphasized
+            ? .alternateSelectedControlTextColor : isFlagged ? .systemRed : .controlAccentColor
+    }
 }
 
 /// A row that shows whether the keys act on the tree, as a focused list does.

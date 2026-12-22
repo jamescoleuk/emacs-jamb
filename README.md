@@ -66,23 +66,31 @@ From the menu, Open Folder and Add Folder ask with the folder window of macOS. F
 
 ### Use the keyboard
 
-`M-x emacs-widgets-sidebar-focus` makes the keys act on the sidebar. The selected row then has the accent colour of your Mac. Most keys are the same as in Dired:
+A click in the sidebar makes the keys act on it, and so does `M-x emacs-widgets-sidebar-focus`. The selected row then has the accent colour of your Mac. One click on a file shows it, and the keys stay in the sidebar. Two clicks on a file, or `RET`, take you to the text.
+
+The keys are the keys of Dired, with the same prefix arguments:
 
 | Key | Action |
 | --- | --- |
-| `n`, `p`, `C-n`, `C-p` | Select the next or the previous row. |
-| `C-f`, `C-b` | Open a folder or go into it, close it or go up. |
-| `TAB` | Open or close a folder. |
-| `RET` | Open the file in the selected window. |
-| `o`, `C-o` | Open the file in another window, and stay in the sidebar with `C-o`. |
-| `R`, `D` | Rename, move to the Bin. |
-| `N`, `+` | Create a file, create a folder. |
-| `w` | Copy the path. |
-| `O`, `i`, `k`, `P` | Open, add or remove a folder, follow the project. |
+| `n`, `p`, `SPC`, `<`, `>`, `^`, `j` | Go to a row, to a folder, to the folder above, or to a file by name. |
+| `RET`, `o`, `C-o`, `v` | Open, open in another window, show, or view the file. |
+| `m`, `u`, `U`, `t`, `DEL`, `* /`, `* .`, `% m`, `% g` | Mark files and take marks away. |
+| `d`, `x`, `D` | Flag files, move the flagged ones to the Bin, move files to the Bin. |
+| `C`, `R`, `S`, `H`, `M`, `O`, `T`, `Z` | Copy, rename or move, link, change the mode or owner, touch, compress. |
+| `!`, `&`, `A`, `Q`, `=` | Run a shell command, search, replace, compare. |
+| `w`, `0 w` | Copy the name, or the whole path. |
+| `+`, `C-x C-f`, `C-x C-q` | Create a folder, open or create a file, edit the name in its row. |
+| `$`, `M-$`, `s`, `g`, `C-x M-o` | Close a folder, close all, sort by date, read again, show hidden names. |
 | `q`, `C-g` | Go back to the text. |
 | `?` | List all the keys. |
 
-The arrow keys, `C-v`, `M-v`, `M-<` and `M->` work too. Any other command works as usual and gives the keys back to the text. For example, you can press `M-x` or `C-x b` from the sidebar.
+If files are marked, a command acts on them. If not, it acts on the selected file. Files in closed folders do not count. The commands for files are the commands of Dired itself, so they ask the same questions.
+
+Some keys belong to the tree. `C-f` and `C-b` open and close a folder, and `TAB` does both. `C-M-n` and `C-M-p` go between the folders at the top. `_` creates a file in its row.
+
+Commands that open a folder in Dired open it in the sidebar. `C-x d` shows only that folder, `C-x 4 d` adds it, and `C-x p D` follows the project again. `k` takes a folder at the top out.
+
+Any other command works as usual and gives the keys back to the text. For example, `C-x b` and `C-s` act on the text.
 
 The keys are in `emacs-widgets-sidebar-map`, an ordinary keymap. To change one, use `keymap-set`:
 

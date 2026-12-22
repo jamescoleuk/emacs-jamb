@@ -71,11 +71,27 @@ private func defineFunctions(_ emacs: Emacs) throws {
         return emacs.nilValue
     }
     try emacs.defun(
-        "emacs-widgets--sidebar-selection", arity: 1,
-        doc: "The path selected in the sidebar of the frame at address FRAME-ID, or nil.\nThe path of a folder ends in a slash.\n\n(fn FRAME-ID)"
+        "emacs-widgets--sidebar-list", arity: 1,
+        doc: "The rows in the sidebar of the frame at address FRAME-ID, as JSON.\nThe path of a folder ends in a slash.\n\n(fn FRAME-ID)"
     ) { emacs, arguments in
-        let path = try SidebarContentView.on(frameID: emacs.string(arguments[0])).tree.selectedPath
-        return path.map(emacs.string) ?? emacs.nilValue
+        let rows = try SidebarContentView.on(frameID: emacs.string(arguments[0])).tree.rows
+        return emacs.string(String(decoding: try JSONEncoder().encode(rows), as: UTF8.self))
+    }
+    try emacs.defun(
+        "emacs-widgets--sidebar-mark", arity: 3,
+        doc: "Give MARK to ROWS, a JSON list of row numbers, on the frame at address FRAME-ID.\nMARK is \"*\", \"D\", or empty to take a mark away.\n\n(fn FRAME-ID ROWS MARK)"
+    ) { emacs, arguments in
+        let rows = try JSONDecoder().decode([Int].self, from: Data(emacs.string(arguments[1]).utf8))
+        let mark = FileNode.Mark(rawValue: try emacs.string(arguments[2]))
+        try SidebarContentView.on(frameID: emacs.string(arguments[0])).tree.mark(rows: rows, mark)
+        return emacs.nilValue
+    }
+    try emacs.defun(
+        "emacs-widgets--sidebar-reveal", arity: 2,
+        doc: "Select PATH in the sidebar of the frame at address FRAME-ID.\nThe value is nil if the sidebar does not have it.\n\n(fn FRAME-ID PATH)"
+    ) { emacs, arguments in
+        let tree = try SidebarContentView.on(frameID: emacs.string(arguments[0])).tree
+        return tree.reveal(try emacs.string(arguments[1])) ? arguments[1] : emacs.nilValue
     }
     try emacs.defun(
         "emacs-widgets--trash", arity: 1,

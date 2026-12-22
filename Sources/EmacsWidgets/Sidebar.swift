@@ -12,11 +12,17 @@ struct SidebarSpec: Decodable {
     var file: String?
     /// Shell patterns for the names to leave out.
     let hidden: [String]
+    /// Whether the newest file comes first, and not the first by name.
+    let byDate: Bool
 }
 
 struct SidebarEvent: Encodable {
     enum Action: String, Encodable {
-        case open, rename, trash
+        /// A click on a file shows it, and two clicks open it for editing.
+        case show, open
+        /// A click anywhere makes the keys act on the sidebar.
+        case focus
+        case rename, trash
         case newFile = "new-file"
         case newFolder = "new-folder"
         case openFolder = "open-folder"
