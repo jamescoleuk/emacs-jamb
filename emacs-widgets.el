@@ -55,7 +55,7 @@ Elpaca loads a compiled copy from another folder, which links to the source.")
   "The release whose compiled module this code works with.")
 
 (defconst emacs-widgets--module-checksum
-  "e15972ce6e73a58093ecc107fc3215ba9b89f31a32220a5c82a6b77452e6438c"
+  "241b830a6a3cdbbe1e2702c49a7630c31940d29cfadbb20415047627305978d0"
   "The SHA-256 checksum of that module.  `make stamp' writes it.")
 
 (defun emacs-widgets--release-file ()

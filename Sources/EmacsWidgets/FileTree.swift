@@ -437,16 +437,13 @@ private final class FileOutlineView: NSOutlineView {
 /// A row that shows whether the keys act on the tree, as a focused list does.
 private final class FileRowView: NSTableRowView {
     var hasKeyboard = false {
-        didSet {
-            guard hasKeyboard != oldValue else { return }
-            needsDisplay = true
-            for case let cell as NSTableCellView in subviews { cell.backgroundStyle = interiorBackgroundStyle }
-        }
+        didSet { isEmphasized = hasKeyboard }
     }
 
+    /// The table sets this from its own focus, which it never has.
     override var isEmphasized: Bool {
-        get { hasKeyboard && window?.isKeyWindow == true }
-        set { needsDisplay = true }
+        get { super.isEmphasized }
+        set { super.isEmphasized = hasKeyboard && window?.isKeyWindow == true }
     }
 }
 
