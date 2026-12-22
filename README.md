@@ -1,10 +1,10 @@
 # Emacs Widgets
 
-Emacs Widgets puts native Mac controls around a GUI Emacs window. The first widget is a toolbar in the title bar. Emacs still draws the text area.
+Emacs Widgets puts native Mac controls around a GUI Emacs window. It has a toolbar for the title bar and a sidebar for files. Emacs still draws the text area.
 
-![An Emacs window with a native Mac toolbar in the title bar: grouped icon buttons, and a red badge on the mail button](screenshots/toolbar.png)
+![An Emacs window with a native Mac file tree on the left and a toolbar in the title bar](screenshots/sidebar.png)
 
-The toolbar that comes with Emacs shows old bitmap icons in a Mac toolbar. This one uses SF Symbols, the icon set from Apple, and macOS draws the buttons, the groups and the badges.
+The widgets use SF Symbols, the icon set from Apple. macOS draws the buttons, the badges and the file tree, so they follow the light or dark look of the window.
 
 ## Requirements
 
@@ -21,6 +21,7 @@ With the package manager that comes with Emacs, put this in your `init.el`:
 (use-package emacs-widgets
   :vc (:url "https://github.com/jamescoleuk/emacs-widgets" :rev :newest)
   :demand t
+  :bind ("C-c t t" . emacs-widgets-sidebar-toggle)
   :config
   (emacs-widgets-toolbar-mode 1))
 ```
@@ -33,7 +34,52 @@ With Elpaca, replace the `:vc` line with this one:
 
 Then restart Emacs.
 
-The package has a part in Swift, which is a compiled module. A module is a file of machine code that Emacs loads into itself. The first time you turn on the toolbar, the package downloads the module from the GitHub release. If the SHA-256 checksum matches the one in `emacs-widgets.el`, the package loads the module. If not, it deletes the file and reports an error. To run your own build instead, see [Build the module](#build-the-module).
+The package has a part in Swift, which is a compiled module. A module is a file of machine code that Emacs loads into itself. The first time you show a widget, the package downloads the module from the GitHub release. If the SHA-256 checksum matches the one in `emacs-widgets.el`, the package loads the module. If not, it deletes the file and reports an error. To run your own build instead, see [Build the module](#build-the-module).
+
+## The sidebar
+
+`M-x emacs-widgets-sidebar-toggle` shows or hides the files of the current project beside the text. The project is the one that `project.el` finds for the file in the selected window. When you change to another file, the sidebar selects it. Each frame has its own sidebar, so two frames can show two projects.
+
+Click a file to open it. Click a folder to open or close it. Right-click a file or a folder for these commands:
+
+- New File and New Folder
+- Rename
+- Move to Bin
+- Reveal in Finder and Copy Path
+
+If you rename a file or a folder, the buffers that show its files follow it. Text that you did not save stays in the buffer. If you move a file to the Bin, its buffer closes, unless it has text that you did not save.
+
+`M-x emacs-widgets-sidebar-focus` moves the keyboard to the sidebar, where these keys work:
+
+| Key | Action |
+| --- | --- |
+| Up, Down | Select another row. |
+| Left, Right | Close or open a folder. |
+| Return | Open the file. |
+| F2 | Rename. |
+| Command-Delete | Move to the Bin. |
+| Escape | Go back to the text. |
+
+Emacs gets all other keys, and the keyboard goes back to the text with them. For example, `M-x` works from the sidebar.
+
+Drag the edge of the sidebar to change its width. `emacs-widgets-sidebar-width` is the width of a new one. `emacs-widgets-sidebar-hidden` is the list of names to leave out:
+
+```elisp
+  :custom
+  (emacs-widgets-sidebar-hidden '(".git" ".DS_Store" ".#*" "#*#" "node_modules" "*.elc"))
+```
+
+To show the sidebar from the toolbar, add this button to `emacs-widgets-toolbar-items`:
+
+```elisp
+(sidebar :label "Sidebar" :symbol "sidebar.leading" :command emacs-widgets-sidebar-toggle)
+```
+
+## The toolbar
+
+![A native Mac toolbar in the title bar: grouped icon buttons, and a red badge on the mail button](screenshots/toolbar.png)
+
+`emacs-widgets-toolbar-mode` puts the toolbar on every frame. The next three sections cover its buttons, badges and look.
 
 ## Choose the buttons
 
@@ -96,13 +142,17 @@ If the window is too narrow for all the buttons, macOS moves the rest into a men
 
 ## Limits
 
-- The buttons do not respond while Emacs is busy, because both use the same thread.
-- The package reads one private field of the Emacs window to find the window of a frame. If a later Emacs renames that field, the toolbar reports an error.
-- The mode turns `tool-bar-mode` off, because a window has room for one toolbar.
+- The widgets do not respond while Emacs is busy, because both use the same thread.
+- The sidebar shows only files on this Mac. For a file on another computer, it keeps the last project.
+- While the sidebar is on, functions that give the position of a frame on the screen, such as `frame-edges`, do not count its width.
+- The package reads one private field of the Emacs window to find the window of a frame. If a later Emacs renames that field, the widgets report an error.
+- `emacs-widgets-toolbar-mode` turns `tool-bar-mode` off, because a window has room for one toolbar.
 
 ## How it works
 
 Emacs is already a Mac app, so its window accepts any standard Mac toolbar. The Swift module finds the window of each frame and gives it a new toolbar. Lisp sends the list of buttons to the module as JSON.
+
+For the sidebar, the module moves the Emacs view into a split view, beside the file tree. Emacs keeps its view as large as the space that holds it, so the text makes room.
 
 A click cannot run Lisp directly, because Emacs lets a module run Lisp only while Lisp calls the module. The module therefore writes each click to a pipe. Emacs reads the pipe and queues the click as an input event, so the command runs as it does from a key.
 

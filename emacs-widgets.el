@@ -2,7 +2,7 @@
 
 ;; Author: James Cole
 ;; URL: https://github.com/jamescoleuk/emacs-widgets
-;; Version: 0.1.0
+;; Version: 0.2.0
 ;; Package-Requires: ((emacs "31.1"))
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -14,6 +14,9 @@
 ;; `emacs-widgets-toolbar-mode' puts `emacs-widgets-toolbar-items' in the
 ;; title bar.  Call `emacs-widgets-toolbar-refresh' when a label or badge
 ;; changes.
+;;
+;; `emacs-widgets-sidebar-toggle' shows the files of the current project in a
+;; native tree beside the text.
 ;;
 ;; A click cannot call Lisp directly, because Emacs lets a module run Lisp only
 ;; while Lisp is calling the module.  So Swift writes each click to a pipe, and
@@ -28,6 +31,12 @@
 (declare-function emacs-widgets--connect "emacs-widgets-module" (process))
 (declare-function emacs-widgets--toolbar-set "emacs-widgets-module" (frame-id json))
 (declare-function emacs-widgets--toolbar-remove "emacs-widgets-module" (frame-id))
+(declare-function emacs-widgets--sidebar-set "emacs-widgets-module" (frame-id json))
+(declare-function emacs-widgets--sidebar-focus "emacs-widgets-module" (frame-id))
+(declare-function emacs-widgets--sidebar-reload "emacs-widgets-module" (frame-id))
+(declare-function emacs-widgets--trash "emacs-widgets-module" (path))
+(declare-function dired-rename-file "dired-aux" (file newname ok-if-already-exists))
+(declare-function project-root "project" (project))
 
 (defgroup emacs-widgets nil
   "Native Mac widgets around an Emacs frame."
@@ -42,11 +51,11 @@ Elpaca loads a compiled copy from another folder, which links to the source.")
 
 ;;; Module and channel
 
-(defconst emacs-widgets--module-version "0.1.0"
+(defconst emacs-widgets--module-version "0.2.0"
   "The release whose compiled module this code works with.")
 
 (defconst emacs-widgets--module-checksum
-  "ab37d60f204bf60d44e920a005cc65ffe9613e096b6681b2f408924f6d6eb4cf"
+  "21f97f56986a004b160ccca8300b42d4f8d2331b3c3eca80dad0b04de350b4af"
   "The SHA-256 checksum of that module.  `make stamp' writes it.")
 
 (defun emacs-widgets--release-file ()
@@ -109,9 +118,9 @@ Download the module first if it is not here yet."
           (let ((event (json-parse-string line :object-type 'alist)))
             (setq unread-command-events
                   (append unread-command-events
-                          (list (list 'emacs-widgets-toolbar
+                          (list (list (intern (concat "emacs-widgets-" (map-elt event 'widget)))
                                       (emacs-widgets--frame (map-elt event 'frame))
-                                      (intern (map-elt event 'item))))))))))))
+                                      event))))))))))
 
 (defun emacs-widgets--frame-id (frame)
   "The address of FRAME, by which Swift finds its window."
@@ -193,8 +202,8 @@ It ignores its arguments, so it can sit on any hook."
 (defun emacs-widgets-toolbar-run (event)
   "Run the command of the toolbar button that EVENT names, in its frame."
   (interactive "e")
-  (pcase-let* ((`(,_ ,frame ,key) event)
-               (command (plist-get (alist-get key emacs-widgets-toolbar-items) :command)))
+  (pcase-let* ((`(,_ ,frame ,(map item)) event)
+               (command (plist-get (alist-get (intern item) emacs-widgets-toolbar-items) :command)))
     (when (frame-live-p frame) (select-frame-set-input-focus frame))
     (setq this-command command)
     ;; Unlike `command-execute', this keeps a prefix argument typed before the click.
@@ -224,6 +233,117 @@ It takes the place of `tool-bar-mode', which it turns off."
     (when (fboundp 'emacs-widgets--toolbar-remove)
       (dolist (frame (emacs-widgets--toolbar-frames))
         (emacs-widgets--toolbar-remove (emacs-widgets--frame-id frame))))))
+
+;;; Sidebar
+
+(defcustom emacs-widgets-sidebar-hidden '(".git" ".DS_Store" ".#*" "#*#")
+  "Names that the sidebar leaves out, as shell patterns such as \"*.elc\".
+The last two are the lock and auto-save files that Emacs makes."
+  :type '(repeat string))
+
+(defcustom emacs-widgets-sidebar-width 240
+  "How wide a new sidebar is, in pixels.  Drag its edge to change one."
+  :type 'natnum)
+
+(defun emacs-widgets--sidebar-place (frame)
+  "What the sidebar of FRAME has to show, as (ROOT . FILE).
+FILE is nil in Dired.  The whole value is nil if the buffer in the
+selected window has no local folder of its own."
+  (with-current-buffer (window-buffer (frame-selected-window frame))
+    (let* ((file (buffer-file-name (buffer-base-buffer)))
+           (folder (cond (file (file-name-directory file))
+                         ((derived-mode-p 'dired-mode) default-directory))))
+      (when (and folder (not (file-remote-p folder)))
+        (cons (emacs-widgets--sidebar-root folder)
+              (and file (expand-file-name file)))))))
+
+(defun emacs-widgets--sidebar-root (folder)
+  "The root of the project that holds FOLDER, or else FOLDER."
+  (let ((project (project-current nil folder)))
+    (directory-file-name (expand-file-name (if project (project-root project) folder)))))
+
+(defun emacs-widgets--sidebar-update (frame)
+  "Make the sidebar of FRAME show the file in its selected window."
+  (let* ((visible (frame-parameter frame 'emacs-widgets-sidebar))
+         (place (or (and visible (emacs-widgets--sidebar-place frame))
+                    (frame-parameter frame 'emacs-widgets--sidebar-place)
+                    (list (emacs-widgets--sidebar-root default-directory)))))
+    (set-frame-parameter frame 'emacs-widgets--sidebar-place place)
+    (emacs-widgets--sidebar-set
+     (emacs-widgets--frame-id frame)
+     (json-serialize
+      `((visible . ,(if visible t :false))
+        (width . ,emacs-widgets-sidebar-width)
+        (root . ,(car place))
+        ,@(and (cdr place) `((file . ,(cdr place))))
+        (hidden . ,(vconcat emacs-widgets-sidebar-hidden)))))))
+
+(defvar emacs-widgets--sidebar-timer nil "Waits to update the sidebars.")
+
+(defun emacs-widgets--sidebar-follow (&rest _)
+  "Update the sidebars once the current command is over."
+  (unless (memq emacs-widgets--sidebar-timer timer-list)
+    (setq emacs-widgets--sidebar-timer
+          (run-at-time 0 nil (lambda ()
+                               (dolist (frame (frame-list))
+                                 (when (frame-parameter frame 'emacs-widgets-sidebar)
+                                   (emacs-widgets--sidebar-update frame))))))))
+
+;;;###autoload
+(defun emacs-widgets-sidebar-toggle ()
+  "Show or hide a native file tree beside the text of this frame.
+It shows the project of the file in the selected window, and follows it."
+  (interactive)
+  (emacs-widgets--start)
+  (let ((frame (or (frame-parent) (selected-frame))))
+    (set-frame-parameter frame 'emacs-widgets-sidebar
+                         (not (frame-parameter frame 'emacs-widgets-sidebar)))
+    (emacs-widgets--sidebar-update frame))
+  (add-hook 'window-buffer-change-functions #'emacs-widgets--sidebar-follow)
+  (add-hook 'window-selection-change-functions #'emacs-widgets--sidebar-follow)
+  (add-hook 'after-set-visited-file-name-hook #'emacs-widgets--sidebar-follow))
+
+;;;###autoload
+(defun emacs-widgets-sidebar-focus ()
+  "Move to the sidebar of this frame, and show it first if it is hidden."
+  (interactive)
+  (let ((frame (or (frame-parent) (selected-frame))))
+    (unless (frame-parameter frame 'emacs-widgets-sidebar)
+      (emacs-widgets-sidebar-toggle))
+    (emacs-widgets--sidebar-focus (emacs-widgets--frame-id frame))))
+
+(defun emacs-widgets--sidebar-trash (path)
+  "Move PATH to the Bin and kill the buffers that show it.
+A buffer with changes that are not saved stays."
+  (let ((buffers (seq-filter (lambda (buffer)
+                               (when-let* ((file (buffer-file-name buffer)))
+                                 (or (equal file path)
+                                     (string-prefix-p (file-name-as-directory path) file))))
+                             (buffer-list))))
+    (emacs-widgets--trash path)
+    (dolist (buffer buffers)
+      (unless (buffer-modified-p buffer) (kill-buffer buffer)))
+    (message "Moved %s to the Bin" (file-name-nondirectory path))))
+
+(defun emacs-widgets-sidebar-run (event)
+  "Do what EVENT, from the sidebar, asks for in its frame."
+  (interactive "e")
+  (pcase-let ((`(,_ ,frame ,(map action path to)) event))
+    (when (frame-live-p frame)
+      (select-frame-set-input-focus frame)
+      ;; A click can come while the minibuffer waits for an answer.
+      (when (window-minibuffer-p)
+        (select-window (minibuffer-selected-window)))
+      (unwind-protect
+          (pcase-exhaustive action
+            ("open" (find-file path))
+            ("new-file" (make-empty-file path t) (find-file path))
+            ("new-folder" (make-directory path t))
+            ("rename" (require 'dired-aux) (dired-rename-file path to nil))
+            ("trash" (emacs-widgets--sidebar-trash path)))
+        (emacs-widgets--sidebar-reload (emacs-widgets--frame-id frame))))))
+
+(keymap-global-set "<emacs-widgets-sidebar>" #'emacs-widgets-sidebar-run)
 
 (provide 'emacs-widgets)
 ;;; emacs-widgets.el ends here

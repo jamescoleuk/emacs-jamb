@@ -51,4 +51,39 @@ private func defineFunctions(_ emacs: Emacs) throws {
         try WidgetToolbar.on(frameID: emacs.string(arguments[0])).press(emacs.string(arguments[1]))
         return emacs.nilValue
     }
+    try emacs.defun(
+        "emacs-widgets--sidebar-set", arity: 2,
+        doc: "Show the sidebar that JSON describes on the frame at address FRAME-ID.\n\n(fn FRAME-ID JSON)"
+    ) { emacs, arguments in
+        let json = Data(try emacs.string(arguments[1]).utf8)
+        try SidebarContentView.set(
+            JSONDecoder().decode(SidebarSpec.self, from: json), frameID: emacs.string(arguments[0]))
+        return emacs.nilValue
+    }
+    try emacs.defun(
+        "emacs-widgets--sidebar-focus", arity: 1,
+        doc: "Send keys to the sidebar of the frame at address FRAME-ID.\n\n(fn FRAME-ID)"
+    ) { emacs, arguments in
+        try SidebarContentView.on(frameID: emacs.string(arguments[0])).focusTree()
+        return emacs.nilValue
+    }
+    try emacs.defun(
+        "emacs-widgets--sidebar-reload", arity: 1,
+        doc: "Read the files in the sidebar of the frame at address FRAME-ID again.\n\n(fn FRAME-ID)"
+    ) { emacs, arguments in
+        try SidebarContentView.on(frameID: emacs.string(arguments[0])).reload()
+        return emacs.nilValue
+    }
+    try emacs.defun(
+        "emacs-widgets--trash", arity: 1,
+        doc: "Move the file or folder PATH to the Bin.\n\n(fn PATH)"
+    ) { emacs, arguments in
+        let path = try emacs.string(arguments[0])
+        do {
+            try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+        } catch {
+            throw LispError(error.localizedDescription)
+        }
+        return emacs.nilValue
+    }
 }

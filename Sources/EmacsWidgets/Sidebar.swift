@@ -1,0 +1,172 @@
+import AppKit
+
+/// What Lisp sends: everything the sidebar shows, every time.
+struct SidebarSpec: Decodable {
+    let visible: Bool
+    let width: Double
+    /// The folder at the top of the tree.
+    let root: String
+    /// The file to select, if the frame shows one.
+    var file: String?
+    /// Shell patterns for the names to leave out.
+    let hidden: [String]
+}
+
+struct SidebarEvent: Encodable {
+    enum Action: String, Encodable {
+        case open, rename, trash
+        case newFile = "new-file"
+        case newFolder = "new-folder"
+    }
+
+    let widget = "sidebar"
+    let frame: String
+    let action: Action
+    let path: String
+    var to: String?
+}
+
+/// The content of a frame's window once it has a sidebar: the file tree, and
+/// beside it the area where Emacs draws.
+///
+/// Emacs keeps its view as large as its superview, so it needs no telling when
+/// the tree takes some of the room.
+final class SidebarContentView: NSView {
+    private let split = NSSplitViewController()
+    private let sidebarItem: NSSplitViewItem
+    private let tree: FileTree
+    private let textArea: NSView
+    private var isBuilt = false
+
+    private init(frame: NSRect, frameID: String, width: Double) {
+        tree = FileTree { action, path, destination in
+            Channel.send(SidebarEvent(frame: frameID, action: action, path: path, to: destination))
+        }
+        textArea = NSView(frame: frame)
+        sidebarItem = NSSplitViewItem(sidebarWithViewController: tree)
+        super.init(frame: frame)
+
+        // The text sits under the title bar, but the sidebar runs up behind it.
+        let page = NSView(frame: frame)
+        textArea.translatesAutoresizingMaskIntoConstraints = false
+        page.addSubview(textArea)
+        NSLayoutConstraint.activate([
+            textArea.topAnchor.constraint(equalTo: page.safeAreaLayoutGuide.topAnchor),
+            textArea.bottomAnchor.constraint(equalTo: page.bottomAnchor),
+            textArea.leadingAnchor.constraint(equalTo: page.leadingAnchor),
+            textArea.trailingAnchor.constraint(equalTo: page.trailingAnchor),
+        ])
+        let pageController = NSViewController()
+        pageController.view = page
+
+        sidebarItem.minimumThickness = 150
+        sidebarItem.maximumThickness = 600
+        // Lisp decides whether it shows, so dragging the edge must not hide it.
+        sidebarItem.canCollapse = false
+        split.addSplitViewItem(sidebarItem)
+        split.addSplitViewItem(NSSplitViewItem(viewController: pageController))
+        split.view.frame = bounds
+        split.view.autoresizingMask = [.width, .height]
+        addSubview(split.view)
+        isBuilt = true
+        split.splitView.setPosition(width, ofDividerAt: 0)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// Emacs adds its scroll bars to the window's content view, but looks for
+    /// them beside its own view. So anything it adds goes there.
+    override func addSubview(_ view: NSView) {
+        if isBuilt { textArea.addSubview(view) } else { super.addSubview(view) }
+    }
+
+    /// How much larger the window's content is than the area where Emacs draws.
+    var surround: NSSize {
+        NSSize(width: bounds.width - textArea.frame.width, height: bounds.height - textArea.frame.height)
+    }
+
+    // MARK: Putting it on a window
+
+    static func set(_ spec: SidebarSpec, frameID: String) throws {
+        let window = try FrameWindow.find(frameID)
+        if let current = window.contentView as? SidebarContentView {
+            current.update(spec)
+        } else if spec.visible {
+            install(in: window, frameID: frameID, width: spec.width).update(spec)
+        }
+    }
+
+    static func on(frameID: String) throws -> SidebarContentView {
+        guard let content = try FrameWindow.find(frameID).contentView as? SidebarContentView else {
+            throw LispError("frame \(frameID) has no sidebar")
+        }
+        return content
+    }
+
+    private static func install(in window: NSWindow, frameID: String, width: Double) -> SidebarContentView {
+        WindowSizing.install()
+        let old = window.contentView!
+        let content = SidebarContentView(frame: old.frame, frameID: frameID, width: width)
+        // The new style alone would shrink the window by its title bar.
+        let windowFrame = window.frame
+        window.styleMask.insert(.fullSizeContentView)
+        window.setFrame(windowFrame, display: false)
+        window.contentView = content
+        content.layoutSubtreeIfNeeded()
+        for view in old.subviews {
+            content.textArea.addSubview(view)
+            view.resize(withOldSuperviewSize: old.bounds.size)
+        }
+        content.focusText()
+        return content
+    }
+
+    private func update(_ spec: SidebarSpec) {
+        if sidebarItem.isCollapsed == spec.visible {
+            if !spec.visible { focusText() }
+            sidebarItem.isCollapsed = !spec.visible
+        }
+        if spec.visible {
+            tree.show(root: spec.root, file: spec.file, hidden: spec.hidden)
+        } else {
+            tree.stopWatching()
+        }
+    }
+
+    // MARK: Focus
+
+    func focusText() {
+        guard let window, let view = window.delegate as? NSView else { return }
+        window.makeFirstResponder(view)
+    }
+
+    func focusTree() { tree.focus() }
+
+    func reload() { tree.reload() }
+}
+
+/// Emacs asks the window how large it must be to hold so much text. This adds
+/// the room that the sidebar and the title bar take from the text.
+enum WindowSizing {
+    private static var isInstalled = false
+
+    static func install() {
+        guard !isInstalled, let windowClass = NSClassFromString("EmacsWindow") else { return }
+        isInstalled = true
+        typealias Original = @convention(c) (NSWindow, Selector, NSRect) -> NSRect
+        let selector = #selector(NSWindow.frameRect(forContentRect:))
+        guard let method = class_getInstanceMethod(windowClass, selector) else { return }
+        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+        let replacement: @convention(block) (NSWindow, NSRect) -> NSRect = { window, content in
+            var frame = original(window, selector, content)
+            if let sidebar = window.contentView as? SidebarContentView {
+                frame.size.width += sidebar.surround.width
+                frame.size.height += sidebar.surround.height
+            }
+            return frame
+        }
+        // This adds an override to EmacsWindow. NSWindow itself stays as it is.
+        class_replaceMethod(
+            windowClass, selector, imp_implementationWithBlock(replacement), method_getTypeEncoding(method))
+    }
+}
