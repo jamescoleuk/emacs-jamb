@@ -1,0 +1,54 @@
+import CEmacsModule
+import Foundation
+
+/// Emacs refuses to load a module without this symbol.
+@_cdecl("plugin_is_GPL_compatible")
+public func pluginIsGPLCompatible() {}
+
+@_cdecl("emacs_module_init")
+public func emacsModuleInit(_ runtime: UnsafeMutablePointer<emacs_runtime>) -> CInt {
+    guard let env = runtime.pointee.get_environment(runtime),
+          env.pointee.size >= MemoryLayout<emacs_env>.size
+    else { return 1 }  // An Emacs older than the header.
+    do {
+        try defineFunctions(Emacs(env: env))
+        return 0
+    } catch {
+        return 2
+    }
+}
+
+private func defineFunctions(_ emacs: Emacs) throws {
+    try emacs.defun(
+        "emacs-widgets--connect", arity: 1,
+        doc: "Send widget events to PROCESS, a pipe process, as lines of JSON.\n\n(fn PROCESS)"
+    ) { emacs, arguments in
+        let descriptor = emacs.env.pointee.open_channel(emacs.env, arguments[0])
+        guard descriptor >= 0 else { throw PendingLispExit() }
+        Channel.open(descriptor)
+        return emacs.nilValue
+    }
+    try emacs.defun(
+        "emacs-widgets--toolbar-set", arity: 2,
+        doc: "Show the toolbar that JSON describes on the frame at address FRAME-ID.\n\n(fn FRAME-ID JSON)"
+    ) { emacs, arguments in
+        let json = Data(try emacs.string(arguments[1]).utf8)
+        try WidgetToolbar.set(
+            JSONDecoder().decode(ToolbarSpec.self, from: json), frameID: emacs.string(arguments[0]))
+        return emacs.nilValue
+    }
+    try emacs.defun(
+        "emacs-widgets--toolbar-remove", arity: 1,
+        doc: "Take the toolbar off the frame at address FRAME-ID.\n\n(fn FRAME-ID)"
+    ) { emacs, arguments in
+        try WidgetToolbar.remove(frameID: emacs.string(arguments[0]))
+        return emacs.nilValue
+    }
+    try emacs.defun(
+        "emacs-widgets--toolbar-press", arity: 2,
+        doc: "Press button KEY on the frame at address FRAME-ID, for tests.\n\n(fn FRAME-ID KEY)"
+    ) { emacs, arguments in
+        try WidgetToolbar.on(frameID: emacs.string(arguments[0])).press(emacs.string(arguments[1]))
+        return emacs.nilValue
+    }
+}
