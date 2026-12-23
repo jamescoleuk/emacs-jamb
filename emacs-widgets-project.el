@@ -376,8 +376,11 @@ is not nil, such as a prefix argument, it is never this frame.
 If `emacs-widgets-project-mode' is off, only the sidebar has folders,
 and it is always this frame."
   (interactive (list (funcall project-prompter) current-prefix-arg))
-  (let* ((folder (emacs-widgets-project--folder-name folder))
-         (this (emacs-widgets-project--frame))
+  (setq folder (emacs-widgets-project--folder-name folder))
+  ;; Emacs takes any text as a project, and a list of recent ones can be old.
+  (unless (file-directory-p folder)
+    (user-error "There is no folder %s" (abbreviate-file-name folder)))
+  (let* ((this (emacs-widgets-project--frame))
          (is-open (lambda (frame) (equal folder (car (emacs-widgets-project-folders frame)))))
          (frame (cond ((or (not emacs-widgets-project-mode) (eq where 'here)) this)
                       ((and (not where) (funcall is-open this)) this)
