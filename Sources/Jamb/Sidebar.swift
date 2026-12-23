@@ -37,7 +37,6 @@ struct SidebarEvent: Encodable {
         case newFolder = "new-folder"
     }
 
-    let widget = "sidebar"
     let frame: String
     let action: Action
     /// The path of a file, or the name of a command.

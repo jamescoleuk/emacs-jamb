@@ -456,7 +456,7 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         guard let node = outline.item(atRow: outline.row(for: button)) as? FileNode,
               let command = button.spec.command
         else { return }
-        guard command == "emacs-widgets-sidebar-open-menu" else { return choose(command, on: node, only: true) }
+        guard command == "jamb-open-menu" else { return choose(command, on: node, only: true) }
         let menu = NSMenu()
         fill(menu, for: node, withMarks: false)
         MenuKeys.open(menu, at: NSPoint(x: 0, y: button.isFlipped ? button.bounds.maxY + 4 : -4), in: button)

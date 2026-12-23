@@ -74,11 +74,11 @@ struct Emacs {
                 do {
                     return try Unmanaged<Box>.fromOpaque(data!).takeUnretainedValue().body(emacs, values)
                 } catch let error as LispError {
-                    emacs.signal("emacs-widgets: \(error.message)")
+                    emacs.signal("jamb: \(error.message)")
                 } catch is PendingLispExit {
                     // Lisp already has the error.
                 } catch {
-                    emacs.signal("emacs-widgets: \(error)")
+                    emacs.signal("jamb: \(error)")
                 }
                 return nil
             },

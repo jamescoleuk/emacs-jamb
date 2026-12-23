@@ -1,45 +1,47 @@
-# Emacs Widgets
+# Jamb
 
-Emacs Widgets puts native Mac controls around a GUI Emacs window. It has a toolbar for the title bar and a sidebar for files. Emacs still draws the text area.
+Jamb is a native Mac file sidebar for Emacs. It shows the folders of a frame in a real Mac file tree beside the text. The jamb is the side of a window.
 
 ![An Emacs window with a native Mac file tree on the left and a toolbar in the title bar](screenshots/sidebar.png)
 
-The widgets use SF Symbols, the icon set from Apple. macOS draws the buttons, the badges and the file tree, so they follow the light or dark look of the window.
+macOS draws the tree, so it follows the light or dark look of the window. The toolbar in the picture is [Lintel](https://github.com/jamescoleuk/emacs-lintel).
 
 ## Requirements
 
 - A Mac with Apple silicon and macOS 26 or later.
-- Emacs 31 or later, built with `--with-ns` and `--with-modules`. The `emacs-plus@31` formula for Homebrew has both.
+- Emacs 31.1 or later, built with `--with-ns` and `--with-modules`. The `emacs-plus@31` formula for Homebrew has both.
 
 You do not need Xcode.
 
 ## Install
 
-With the package manager that comes with Emacs, put this in your `init.el`:
+Jamb needs [Sash](https://github.com/jamescoleuk/emacs-sash), which keeps the folders of each frame. Install Sash first. With the package manager that comes with Emacs, put this in your `init.el`:
 
 ```elisp
-(use-package emacs-widgets
-  :vc (:url "https://github.com/jamescoleuk/emacs-widgets" :rev :newest)
+(use-package sash
+  :vc (:url "https://github.com/jamescoleuk/emacs-sash" :rev :newest))
+
+(use-package jamb
+  :vc (:url "https://github.com/jamescoleuk/emacs-jamb" :rev :newest)
   :demand t
-  :bind (("C-c t t" . emacs-widgets-sidebar-toggle)
-         ("C-c t f" . emacs-widgets-sidebar-focus))
-  :config
-  (emacs-widgets-toolbar-mode 1))
+  :bind (("C-c t t" . jamb-toggle)
+         ("C-c t f" . jamb-focus)))
 ```
 
-With Elpaca, replace the `:vc` line with this one:
+With Elpaca, replace the two `:vc` lines with these:
 
 ```elisp
-  :ensure (:host github :repo "jamescoleuk/emacs-widgets")
+  :ensure (:host github :repo "jamescoleuk/emacs-sash")
+  :ensure (:host github :repo "jamescoleuk/emacs-jamb")
 ```
 
 Then restart Emacs.
 
-The package has a part in Swift, which is a compiled module. A module is a file of machine code that Emacs loads into itself. The first time you show a widget, the package downloads the module from the GitHub release. If the SHA-256 checksum matches the one in `emacs-widgets.el`, the package loads the module. If not, it deletes the file and reports an error. To run your own build instead, see [Build the module](#build-the-module).
+The package has a part in Swift, which is a compiled module. A module is a file of machine code that Emacs loads into itself. The first time you show the sidebar, the package downloads the module from the GitHub release. If the SHA-256 checksum matches the one in `jamb.el`, the package loads the module. If not, it deletes the file and reports an error. To run your own build instead, see [Build the module](#build-the-module).
 
-## The sidebar
+## Show it
 
-`M-x emacs-widgets-sidebar-toggle` shows or hides a tree of files beside the text. The first time, it opens the project that `project.el` finds for the file in the selected window. Each frame has its own sidebar, so two frames can show two projects.
+`M-x jamb-toggle` shows or hides a tree of files beside the text. The first time, it opens the project that `project.el` finds for the file in the selected window. Each frame has its own sidebar, so two frames can show two projects.
 
 When you change to another file, the sidebar selects it. If the file is in none of the folders, the tree stays as it is. A card below the tree then shows the file and its project. One button on the card adds that project to the sidebar, and the other one opens it.
 
@@ -47,7 +49,7 @@ Click a file to show it, and click two times to go to its text. Click a folder t
 
 If you rename a file or a folder, the buffers that show its files follow it. Text that you did not save stays in the buffer. If you move a file to the Bin, its buffer closes, unless it has text that you did not save.
 
-### Use the menu
+## Use the menu
 
 Right-click a row to open the menu. The More button and the `?` key open it too. It is an ordinary menu of the Mac, and it shows the key of each command, so you can learn the keys there.
 
@@ -60,26 +62,26 @@ A choice from the menu is clear, so Move to Bin and Compress do not ask first. M
 If you use [Casual](https://github.com/kickingvegas/casual), its menus are often on `C-o`. This gives the sidebar the same key:
 
 ```elisp
-(keymap-set emacs-widgets-sidebar-map "C-o" #'emacs-widgets-sidebar-open-menu)
+(keymap-set jamb-map "C-o" #'jamb-open-menu)
 ```
 
-To change the menu or the buttons, set `emacs-widgets-sidebar-menu` or `emacs-widgets-sidebar-buttons`. If you do not want buttons, set the second to `nil`.
+To change the menu or the buttons, set `jamb-menu` or `jamb-buttons`. If you do not want buttons, set the second to `nil`.
 
-### Choose the folders
+## Choose the folders
 
 Only you change the folders of a sidebar. These commands act on the current frame:
 
 | Command | Result |
 | --- | --- |
-| `emacs-widgets-sidebar-open-folder` | Show only this folder. |
-| `emacs-widgets-sidebar-add-folder` | Show this folder below the ones that are there. |
-| `emacs-widgets-sidebar-remove-folder` | Close a folder. Its files stay on the disk. |
+| `jamb-open-folder` | Show only this folder. |
+| `jamb-add-folder` | Show this folder below the ones that are there. |
+| `jamb-remove-folder` | Close a folder. Its files stay on the disk. |
 
 From the keyboard, the first two ask in the minibuffer. If you close the last folder, the sidebar offers your recent projects.
 
-### Use the keyboard
+## Use the keyboard
 
-A click in the sidebar makes the keys act on it, and so does `M-x emacs-widgets-sidebar-focus`. The selected row then has the accent colour of your Mac. One click on a file shows it, and the keys stay in the sidebar. Two clicks on a file, or `RET`, take you to the text.
+A click in the sidebar makes the keys act on it, and so does `M-x jamb-focus`. The selected row then has the accent colour of your Mac. One click on a file shows it, and the keys stay in the sidebar. Two clicks on a file, or `RET`, take you to the text.
 
 The keys are the keys of Dired, with the same prefix arguments:
 
@@ -105,189 +107,77 @@ Commands that open a folder in Dired open it in the sidebar. `C-x d` shows only 
 
 Any other command works as usual and gives the keys back to the text. For example, `C-x b` and `C-s` act on the text.
 
-The keys are in `emacs-widgets-sidebar-map`, an ordinary keymap. To change one, use `keymap-set`:
+The keys are in `jamb-map`, an ordinary keymap. To change one, use `keymap-set`:
 
 ```elisp
-(keymap-set emacs-widgets-sidebar-map "j" #'emacs-widgets-sidebar-next)
+(keymap-set jamb-map "j" #'jamb-next)
 ```
 
-### Change the look of the sidebar
+## Change the look of the sidebar
 
-Drag the edge of the sidebar to change its width. `emacs-widgets-sidebar-width` is the width of a new one. `emacs-widgets-sidebar-hidden` is the list of names to leave out:
-
-```elisp
-  :custom
-  (emacs-widgets-sidebar-hidden '(".git" ".DS_Store" ".#*" "#*#" "node_modules" "*.elc"))
-```
-
-To show the sidebar from the toolbar, add this button to `emacs-widgets-toolbar-items`:
-
-```elisp
-(sidebar :label "Sidebar" :symbol "sidebar.leading" :command emacs-widgets-sidebar-toggle)
-```
-
-## One project for each frame
-
-Emacs finds a project from the file that you look at. So if you go to a file of a library, the search and the list of files also go to that library.
-
-`emacs-widgets-project-mode` gives the project to the frame instead. A frame has the project that you open in it, or none, and only you change it. To turn the mode on, add this to your `init.el`:
-
-```elisp
-(emacs-widgets-project-mode 1)
-```
-
-If the frame has a project, its name is the title of the window, and the buffer is in the line below. If the frame has none, the title is the buffer. A frame without a project works as Emacs does without this mode.
-
-| Key | Action |
-| --- | --- |
-| `C-x p p` | Open a project. If this frame has one, the new one gets its own frame. If a frame has it already, go to that frame. |
-| `C-x p P` | Open a project in another frame, and never in this one. |
-| `C-x p a` | Add the project of the current file to this frame. With `C-u`, ask for a folder. |
-| `C-x p .` | Open the project of the current file. If that is in another frame, the file goes there. |
-| `C-x p q` | Close the project of this frame. The buffers stay. |
-
-When a frame gets a project, the sidebar opens. If you hide it, it stays hidden. If you do not want it to open, set `emacs-widgets-project-sidebar` to `nil`.
-
-A new frame from `C-x 5 2` or `s-n` has no project and no sidebar. It shows what Emacs shows at the start, which is the value of `initial-buffer-choice`. If that is the buffer of the package [dashboard](https://github.com/emacs-dashboard/emacs-dashboard), the list in it is up to date.
-
-A project that you choose in the dashboard opens in the frame that you are in. That is also so if the frame has another project, or if another frame has this one.
-
-If you open a file in a new frame, for example with `C-x 5 f`, the frame shows the file. If the file is in the project of the frame that you came from, the new frame has that project too. It has a sidebar if the first frame has one.
-
-If you want `C-x p p` to change the project of the frame in place, set `emacs-widgets-project-own-frame` to `nil`.
-
-### After a restart
-
-When Emacs starts, the frames that had a project come back. They have the same place on the screen, and their windows show the same files. A window that showed something else, such as a terminal, does not come back. If a frame showed no file, it shows what `C-x p p` shows.
-
-Emacs keeps the list in `emacs-widgets-project-file`. Only the first Emacs that you start uses it. These frames do not come back:
-
-- Frames without a project.
-- Frames in a terminal, or of an Emacs that you start with `--daemon`.
-- The projects of the perspectives that the frame did not show.
-
-If you use `desktop-save-mode`, it brings back the frames instead. If you want no frames back, set `emacs-widgets-project-restore` to `nil`.
-
-### What uses the project
-
-These use the project of the frame:
-
-- The sidebar and the title.
-- The commands on `C-x p`, such as `C-x p f` and `C-x p g`. If the frame has several folders, they use the one with the current file, or else the first. `C-x p F` and `C-x p G` use all of them.
-- The searches of [Consult](https://github.com/minad/consult).
-- Commands such as `find-file`, `magit-status` and `shell`, if you call them from a buffer like `*scratch*`. The list is in `emacs-widgets-project-start-commands`.
-
-Git, LSP, the formatter and the mode line still use the project of the file.
-
-If you use [perspective](https://github.com/nex3/perspective-el), each perspective has its own project. When you switch to another perspective, the frame shows the project of that one.
-
-In a terminal, the name of the frame in the mode line is the project. A new project takes the place of the one before.
-
-## The toolbar
-
-![A native Mac toolbar in the title bar: grouped icon buttons, and a red badge on the mail button](screenshots/toolbar.png)
-
-`emacs-widgets-toolbar-mode` puts the toolbar on every frame. The next three sections cover its buttons, badges and look.
-
-## Choose the buttons
-
-Set `emacs-widgets-toolbar-items` to a list of buttons, in order. Put this in the `use-package` form, before `:config`:
+Drag the edge of the sidebar to change its width. `jamb-width` is the width of a new one. `jamb-hidden` is the list of names to leave out:
 
 ```elisp
   :custom
-  (emacs-widgets-toolbar-items
-   '((find-file :label "Open" :symbol "folder" :command find-file :help "Open a file")
-     (buffers :label "Buffers" :symbol "square.on.square" :command switch-to-buffer)
-     space
-     (agenda :label "Agenda" :symbol "calendar" :command org-agenda-list)))
+  (jamb-hidden '(".git" ".DS_Store" ".#*" "#*#" "node_modules" "*.elc"))
 ```
 
-Each button is a name of your choice, then these properties:
-
-| Property | Meaning |
-| --- | --- |
-| `:label` | The text of the button. |
-| `:symbol` | The name of an icon from the SF Symbols app, which is a free download from Apple. |
-| `:command` | The command that a click runs. |
-| `:help` | The tooltip, or a function that returns it. |
-| `:tint` | A colour for the icon, as `"#RRGGBB"`. |
-| `:status` | A function that returns properties to use in place of the ones here. |
-
-The word `space` between two buttons starts a new group.
-
-A click runs the command in the frame that you clicked. A prefix argument works too: press `C-u`, then click.
-
-## Show a badge
-
-A badge is the small red mark on a button. Use `:status` for a badge that changes, for example a count of unread mail:
+To show the sidebar from a toolbar, add this button to the `lintel-items` of [Lintel](https://github.com/jamescoleuk/emacs-lintel):
 
 ```elisp
-(defun my/mail-status ()
-  "The unread count, if there is any unread mail."
-  (when (> my/unread-count 0)
-    (list :badge my/unread-count)))
+(sidebar :label "Sidebar" :symbol "sidebar.leading" :command jamb-toggle)
 ```
 
-Then add `:status my/mail-status` to the button. A badge is a number, a short text, or `t` for a plain dot.
+## Show the project of the frame
 
-The toolbar does not watch your data. When the count changes, call `emacs-widgets-toolbar-refresh`.
-
-## Change the look
-
-Set `emacs-widgets-toolbar-display` to `icon`, `label` or `both`. This is `both`:
-
-![The same toolbar with a label under each icon](screenshots/labels.png)
-
-To give the title bar the colour of the page, add this to your `early-init.el`:
-
-```elisp
-(add-to-list 'default-frame-alist '(ns-transparent-titlebar . t))
-```
-
-If the window is too narrow for all the buttons, macOS moves the rest into a menu.
-
-![A narrow window with a menu for the other buttons](screenshots/narrow.png)
+If you turn on `sash-mode`, each frame has a project of its own, and the sidebar shows that. When a frame gets a project, the sidebar opens. If you hide it, it stays hidden. If you do not want it to open, set `jamb-with-project` to `nil`.
 
 ## Limits
 
-- The widgets do not respond while Emacs is busy, because both use the same thread.
-- The sidebar shows only files on this Mac. A file on another computer has no card, and it cannot be in the project of a frame.
+- The sidebar does not respond while Emacs is busy, because both use the same thread.
+- The sidebar shows only files on this Mac. A file on another computer has no card.
 - While the sidebar is on, functions that give the position of a frame on the screen, such as `frame-edges`, do not count its width.
-- The package reads one private field of the Emacs window to find the window of a frame. If a later Emacs renames that field, the widgets report an error.
-- `emacs-widgets-toolbar-mode` turns `tool-bar-mode` off, because a window has room for one toolbar.
-
-## How it works
-
-Emacs is already a Mac app, so its window accepts any standard Mac toolbar. The Swift module finds the window of each frame and gives it a new toolbar. Lisp sends the list of buttons to the module as JSON.
-
-For the sidebar, the module moves the Emacs view into a split view, beside the file tree. Emacs keeps its view as large as the space that holds it, so the text makes room.
-
-Emacs always has the keyboard, also while the keys act on the sidebar. Emacs reads each key, finds its command in the keymap of the sidebar, and the command tells the module what to do.
-
-A click cannot run Lisp directly, because Emacs lets a module run Lisp only while Lisp calls the module. The module therefore writes each click to a pipe. Emacs reads the pipe and queues the click as an input event, so the command runs as it does from a key.
+- The package reads one private field of the Emacs window to find the window of a frame. If a later Emacs renames that field, the sidebar reports an error.
 
 ## Build the module
 
 This part needs Xcode.
 
-1. Change the code in `Sources/EmacsWidgets`.
-2. Run `make` in the folder of the package. This writes `emacs-widgets-module.dylib`, which the package uses in place of the release.
+1. Change the code in `Sources/Jamb`.
+2. Run `make` in the folder of the package. This writes `jamb-module.dylib`, which the package uses in place of the release.
 3. Restart Emacs, because Emacs cannot unload a module.
 
 `Sources/CEmacsModule` holds the C header from Emacs that the module needs.
 
 ## Publish a release
 
-1. Set the new version in `emacs-widgets.el`, in the `Version` line and in `emacs-widgets--module-version`.
-2. Run `make stamp`. This builds the module and writes its checksum into `emacs-widgets.el`.
-3. Commit `emacs-widgets.el`.
+1. Set the new version in `jamb.el`, in the `Version` line and in `jamb--module-version`.
+2. Run `make stamp`. This builds the module and writes its checksum into `jamb.el`.
+3. Commit `jamb.el`.
 4. Create the release from the same build, before you push the commit:
 
    ```bash
-   gh release create v0.2.0 emacs-widgets-module.dylib --draft
+   gh release create v0.3.0 jamb-module.dylib --draft
    ```
 
 5. Push the commit, then publish the draft on GitHub.
+
+## If you used Emacs Widgets
+
+Until version 0.2.0, Jamb and Lintel were one package with the name `emacs-widgets`. The names in your configuration change like this:
+
+| Old name | New name |
+| --- | --- |
+| `emacs-widgets-sidebar-…` | `jamb-…` |
+| `emacs-widgets-toolbar-…` | `lintel-…` |
+
+## Its fellows
+
+Jamb is a part of [Emacs Mac Frame](https://github.com/jamescoleuk/emacs-mac-frame), a set of native Mac controls around Emacs. The others are:
+
+- [Lintel](https://github.com/jamescoleuk/emacs-lintel): a toolbar in the title bar.
+- [Sill](https://github.com/jamescoleuk/emacs-sill): a status bar in place of the mode lines.
+- [Sash](https://github.com/jamescoleuk/emacs-sash): one project for each frame.
 
 ## Licence
 
