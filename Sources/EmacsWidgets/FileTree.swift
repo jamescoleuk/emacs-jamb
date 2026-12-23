@@ -17,8 +17,9 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
     private var isByDate = false
     private var menuItems: [SidebarItemSpec] = []
     private var buttonItems: [SidebarItemSpec] = []
-    /// Whether the user chose the roots. If not, they follow the project.
-    private var isPinned = false
+    private lazy var guest = SidebarGuest { [weak self] in self?.send(.run, $0) }
+    private lazy var welcome = SidebarWelcome(
+        run: { [weak self] in self?.send(.run, $0) }, open: { [weak self] in self?.send(.project, $0) })
     private var watchers: [FolderWatcher] = []
     private var file: String?
     /// The file is still to be selected, because its row is not there yet.
@@ -57,7 +58,26 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         scroll.documentView = outline
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
-        view = scroll
+        // The guest takes its room from the end of the tree, so that the rows
+        // stay where they are when it comes and goes.
+        let stack = NSStackView(views: [scroll, guest])
+        stack.orientation = .vertical
+        stack.spacing = 0
+        stack.detachesHiddenViews = true
+        guest.isHidden = true
+        welcome.isHidden = true
+        view = NSView()
+        for child in [stack, welcome] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(child)
+            NSLayoutConstraint.activate([
+                child.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                child.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                child.topAnchor.constraint(equalTo: view.topAnchor),
+                child.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ])
+        }
+        for child in [scroll, guest] { child.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
     }
 
     // MARK: What it shows
@@ -68,7 +88,12 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
         hidden = spec.hidden
         isByDate = spec.byDate
         file = spec.file
-        isPinned = spec.pinned
+        welcome.spec = spec.welcome
+        if guest.spec != spec.guest {
+            guest.spec = spec.guest
+            // The tree must have its new height before it scrolls to the file.
+            view.layoutSubtreeIfNeeded()
+        }
         menuItems = spec.menu
         buttonItems = spec.buttons
         if isNewTree || watchers.isEmpty {
@@ -412,7 +437,7 @@ final class FileTree: NSViewController, NSOutlineViewDataSource, NSOutlineViewDe
             if nodes.count == 1 { has.insert(.file) }
         }
         if nodes.count == 1, !nodes[0].isDirectory { has.insert(.document) }
-        if nodes.count == 1, isRoot(nodes[0]) { has.formUnion(isPinned ? [.top, .root] : [.top]) }
+        if nodes.count == 1, isRoot(nodes[0]) { has.insert(.top) }
         if shown.contains(where: { $0.mark != nil }) { has.insert(.marks) }
         if shown.contains(where: { $0.mark == .flagged }) { has.insert(.flags) }
         let title = nodes.count == 1 ? nodes[0].name : "\(nodes.count) Marked Files"

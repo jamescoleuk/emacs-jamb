@@ -6,10 +6,12 @@ struct SidebarSpec: Decodable {
     let width: Double
     /// The folders to show, each with its own tree.
     let roots: [String]
-    /// Whether the user chose the folders. If not, they follow the project.
-    let pinned: Bool
     /// The file to select, if the frame shows one.
     var file: String?
+    /// What the frame shows, if it is in none of the folders.
+    var guest: SidebarGuestSpec?
+    /// What to offer while there are no folders.
+    var welcome: SidebarWelcomeSpec?
     /// Shell patterns for the names to leave out.
     let hidden: [String]
     /// Whether the newest file comes first, and not the first by name.
@@ -24,8 +26,12 @@ struct SidebarEvent: Encodable {
         case show, open
         /// A click anywhere makes the keys act on the sidebar.
         case focus
-        /// A choice from the menu, or a button.
+        /// A choice from the menu, or a button of the tree.
         case command
+        /// A button that has nothing to do with the tree.
+        case run
+        /// One of the recent projects.
+        case project
         case rename
         case newFile = "new-file"
         case newFolder = "new-folder"

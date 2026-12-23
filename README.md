@@ -39,7 +39,9 @@ The package has a part in Swift, which is a compiled module. A module is a file 
 
 ## The sidebar
 
-`M-x emacs-widgets-sidebar-toggle` shows or hides the files of the current project beside the text. The project is the one that `project.el` finds for the file in the selected window. When you change to another file, the sidebar selects it. Each frame has its own sidebar, so two frames can show two projects.
+`M-x emacs-widgets-sidebar-toggle` shows or hides a tree of files beside the text. The first time, it opens the project that `project.el` finds for the file in the selected window. Each frame has its own sidebar, so two frames can show two projects.
+
+When you change to another file, the sidebar selects it. If the file is in none of the folders, the tree stays as it is. A card below the tree then shows the file and its project. One button on the card adds that project to the sidebar, and the other one opens it.
 
 Click a file to show it, and click two times to go to its text. Click a folder to open or close it. When the pointer is over the name of the project, three buttons show: New File, New Folder and More.
 
@@ -51,7 +53,7 @@ Right-click a row to open the menu. The More button and the `?` key open it too.
 
 The keys also work while the menu is open. For example, `m` marks the file, `C-n` and `C-p` move, and `C-g` closes the menu.
 
-The first line names what the menu acts on. If you right-click a marked file, that is all the marked files. If you right-click another row, that is this row alone. The menu shows only what fits the row. For example, Sort by Date, Open Folder and Follow Project are in the menu of the project name.
+The first line names what the menu acts on. If you right-click a marked file, that is all the marked files. If you right-click another row, that is this row alone. The menu shows only what fits the row. For example, Sort by Date, Open Folder and Close Folder are in the menu of the project name.
 
 A choice from the menu is clear, so Move to Bin and Compress do not ask first. Move To, Copy To and Open Folder ask with the folder window of macOS.
 
@@ -65,16 +67,15 @@ To change the menu or the buttons, set `emacs-widgets-sidebar-menu` or `emacs-wi
 
 ### Choose the folders
 
-The sidebar follows the project until you choose a folder yourself. These commands choose for the current frame:
+Only you change the folders of a sidebar. These commands act on the current frame:
 
 | Command | Result |
 | --- | --- |
 | `emacs-widgets-sidebar-open-folder` | Show only this folder. |
 | `emacs-widgets-sidebar-add-folder` | Show this folder below the ones that are there. |
-| `emacs-widgets-sidebar-remove-folder` | Take a folder out. Its files stay on the disk. |
-| `emacs-widgets-sidebar-follow-project` | Follow the project again. |
+| `emacs-widgets-sidebar-remove-folder` | Close a folder. Its files stay on the disk. |
 
-From the keyboard, the first two ask in the minibuffer.
+From the keyboard, the first two ask in the minibuffer. If you close the last folder, the sidebar offers your recent projects.
 
 ### Use the keyboard
 
@@ -100,7 +101,7 @@ If files are marked, a command acts on them. If not, it acts on the selected fil
 
 Some keys belong to the tree. `C-f` and `C-b` open and close a folder, and `TAB` does both. `C-M-n` and `C-M-p` go between the folders at the top. `_` creates a file in its row.
 
-Commands that open a folder in Dired open it in the sidebar. `C-x d` shows only that folder, `C-x 4 d` adds it, and `C-x p D` follows the project again. `k` takes a folder at the top out.
+Commands that open a folder in Dired open it in the sidebar. `C-x d` shows only that folder, and `C-x 4 d` adds it. `k` closes a folder at the top.
 
 Any other command works as usual and gives the keys back to the text. For example, `C-x b` and `C-s` act on the text.
 
@@ -124,6 +125,41 @@ To show the sidebar from the toolbar, add this button to `emacs-widgets-toolbar-
 ```elisp
 (sidebar :label "Sidebar" :symbol "sidebar.leading" :command emacs-widgets-sidebar-toggle)
 ```
+
+## One project for each frame
+
+Emacs finds a project from the file that you look at. So if you go to a file of a library, the search and the list of files also go to that library.
+
+`emacs-widgets-project-mode` gives the project to the frame instead. A frame has the project that you open in it, or none, and only you change it. To turn the mode on, add this to your `init.el`:
+
+```elisp
+(emacs-widgets-project-mode 1)
+```
+
+If the frame has a project, its name is the title of the window, and the buffer is in the line below. If the frame has none, the title is the buffer, and the sidebar offers your recent projects. A frame without a project works as Emacs does without this mode.
+
+| Key | Action |
+| --- | --- |
+| `C-x p p` | Open a project. If this frame has one, the new one gets its own frame. If a frame has it already, go to that frame. |
+| `C-x p P` | Open a project in another frame, and never in this one. |
+| `C-x p a` | Add the project of the current file to this frame. With `C-u`, ask for a folder. |
+| `C-x p .` | Open the project of the current file. If that is in another frame, the file goes there. |
+| `C-x p q` | Close the project of this frame. The buffers stay. |
+
+If you want `C-x p p` to change the project of the frame in place, set `emacs-widgets-project-own-frame` to `nil`.
+
+These use the project of the frame:
+
+- The sidebar and the title.
+- The commands on `C-x p`, such as `C-x p f` and `C-x p g`. If the frame has several folders, they use the one with the current file, or else the first. `C-x p F` and `C-x p G` use all of them.
+- The searches of [Consult](https://github.com/minad/consult).
+- Commands such as `find-file`, `magit-status` and `shell`, if you call them from a buffer like `*scratch*`. The list is in `emacs-widgets-project-start-commands`.
+
+Git, LSP, the formatter and the mode line still use the project of the file.
+
+If you use [perspective](https://github.com/nex3/perspective-el), each perspective has its own project. When you switch to another perspective, the frame shows the project of that one.
+
+In a terminal, the name of the frame in the mode line is the project. A new project takes the place of the one before.
 
 ## The toolbar
 
@@ -193,7 +229,7 @@ If the window is too narrow for all the buttons, macOS moves the rest into a men
 ## Limits
 
 - The widgets do not respond while Emacs is busy, because both use the same thread.
-- The sidebar shows only files on this Mac. For a file on another computer, it keeps the last project.
+- The sidebar shows only files on this Mac. A file on another computer has no card, and it cannot be in the project of a frame.
 - While the sidebar is on, functions that give the position of a frame on the screen, such as `frame-edges`, do not count its width.
 - The package reads one private field of the Emacs window to find the window of a frame. If a later Emacs renames that field, the widgets report an error.
 - `emacs-widgets-toolbar-mode` turns `tool-bar-mode` off, because a window has room for one toolbar.

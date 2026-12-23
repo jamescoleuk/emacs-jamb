@@ -15,8 +15,11 @@
 ;; title bar.  Call `emacs-widgets-toolbar-refresh' when a label or badge
 ;; changes.
 ;;
-;; `emacs-widgets-sidebar-toggle' shows the files of the current project in a
-;; native tree beside the text.
+;; `emacs-widgets-sidebar-toggle' shows the folders of the frame in a native
+;; tree beside the text.
+;;
+;; `emacs-widgets-project-mode' gives each frame a project of its own.  The
+;; sidebar, the title bar and the project commands of Emacs then agree on it.
 ;;
 ;; A click cannot call Lisp directly, because Emacs lets a module run Lisp only
 ;; while Lisp is calling the module.  So Swift writes each click to a pipe, and
@@ -28,8 +31,8 @@
 (require 'map)
 (eval-when-compile (require 'cl-lib))
 (require 'seq)
-
 (require 'subr-x)
+(require 'emacs-widgets-project)
 
 (declare-function emacs-widgets--connect "emacs-widgets-module" (process))
 (declare-function emacs-widgets--toolbar-set "emacs-widgets-module" (frame-id json))
@@ -39,13 +42,13 @@
 (declare-function emacs-widgets--sidebar-list "emacs-widgets-module" (frame-id))
 (declare-function emacs-widgets--sidebar-mark "emacs-widgets-module" (frame-id rows mark))
 (declare-function emacs-widgets--sidebar-reveal "emacs-widgets-module" (frame-id path))
+(declare-function emacs-widgets--subtitle-set "emacs-widgets-module" (frame-id text))
 (declare-function emacs-widgets--trash "emacs-widgets-module" (path))
 (declare-function dired-goto-file "dired" (file))
 (declare-function dired-mark-pop-up "dired" (buffer-or-name op-symbol files function &rest args))
 (declare-function dired-mark-prompt "dired" (arg files &optional marker-char))
 (declare-function dired-rename-file "dired-aux" (file newname ok-if-already-exists))
 (declare-function dired-toggle-marks "dired" ())
-(declare-function project-root "project" (project))
 
 (defgroup emacs-widgets nil
   "Native Mac widgets around an Emacs frame."
@@ -243,6 +246,57 @@ It takes the place of `tool-bar-mode', which it turns off."
       (dolist (frame (emacs-widgets--toolbar-frames))
         (emacs-widgets--toolbar-remove (emacs-widgets--frame-id frame))))))
 
+;;; The project of a frame
+
+(defvar emacs-widgets--sidebar-hold)
+
+(defun emacs-widgets--subtitle-update (frame)
+  "Say in the title bar of FRAME which buffer it shows.
+If the frame has a project, the title is the project, and this goes below
+it.  If it has none, Emacs puts the buffer in the title, and this is empty."
+  (let ((text (if (not (emacs-widgets-project-title frame)) ""
+                (let ((guest (emacs-widgets-project-guest frame)))
+                  (concat (buffer-name (emacs-widgets-project-buffer frame))
+                          (and guest (concat " — " (emacs-widgets-project-name guest))))))))
+    (unless (equal text (or (frame-parameter frame 'emacs-widgets--subtitle) ""))
+      (emacs-widgets--subtitle-set (emacs-widgets--frame-id frame) text)
+      (set-frame-parameter frame 'emacs-widgets--subtitle text))))
+
+(defun emacs-widgets--update (frame)
+  "Make the title bar and the sidebar of FRAME show what the frame now has."
+  (when (and (frame-live-p frame) (eq (framep frame) 'ns) (not (frame-parent frame)))
+    (emacs-widgets--subtitle-update frame)
+    (when (frame-parameter frame 'emacs-widgets-sidebar) (emacs-widgets--sidebar-update frame))))
+
+(defvar emacs-widgets--timer nil "Waits to update the frames.")
+
+(defun emacs-widgets--follow (&rest _)
+  "Update the frames once the current command is over."
+  (unless (eq (car emacs-widgets--sidebar-hold) (selected-frame))
+    (emacs-widgets-sidebar-quit))
+  (unless (memq emacs-widgets--timer timer-list)
+    (setq emacs-widgets--timer
+          (run-at-time 0 nil (lambda () (mapc #'emacs-widgets--update (frame-list)))))))
+
+(defun emacs-widgets--watch ()
+  "Keep the frames up to date from now on."
+  (dolist (hook '( window-buffer-change-functions window-selection-change-functions
+                   after-set-visited-file-name-hook))
+    (add-hook hook #'emacs-widgets--follow))
+  ;; A terminal gives its buffer a new name for each program.
+  (advice-add 'rename-buffer :after #'emacs-widgets--follow)
+  (add-hook 'after-make-frame-functions #'emacs-widgets--update))
+
+(defun emacs-widgets--project-changed (frame)
+  "Show the new folders of FRAME."
+  (when (eq (framep frame) 'ns)
+    (when emacs-widgets-project-mode
+      (emacs-widgets--start)
+      (emacs-widgets--watch))
+    (emacs-widgets--update frame)))
+
+(add-hook 'emacs-widgets-project-change-functions #'emacs-widgets--project-changed)
+
 ;;; Sidebar
 
 (defcustom emacs-widgets-sidebar-hidden '(".git" ".DS_Store" ".#*" "#*#")
@@ -305,12 +359,10 @@ The last two are the lock and auto-save files that Emacs makes."
              (:label "Close All Folders" :command emacs-widgets-sidebar-fold-all)
              (:label "Reload" :command emacs-widgets-sidebar-reload)))
     separator
-    (:label "Remove from Sidebar" :symbol "minus.circle"
-            :command emacs-widgets-sidebar-remove-folder :needs root)
     (:label "Open Folder…" :symbol "folder" :command emacs-widgets-sidebar-open-folder :needs top)
     (:label "Add Folder…" :symbol "plus.circle" :command emacs-widgets-sidebar-add-folder :needs top)
-    (:label "Follow Project" :symbol "location" :command emacs-widgets-sidebar-follow-project
-            :needs top :on emacs-widgets--sidebar-follows-p))
+    (:label "Close Folder" :symbol "minus.circle"
+            :command emacs-widgets-sidebar-remove-folder :needs top))
   "The menu of the sidebar: plists, and `separator' for a line.
 A right-click opens it, and so does `emacs-widgets-sidebar-open-menu'.
 A plist takes these properties:
@@ -324,8 +376,7 @@ A plist takes these properties:
   :needs    what the item acts on.  If that is not there, the menu does
             not show the item.  It is `document' (one file, not a
             folder), `file' (one file or folder), `files' (one or more),
-            `top' (a folder at the top), `root' (one that you chose),
-            `marks' or `flags'."
+            `top' (a folder at the top), `marks' or `flags'."
   :type '(repeat sexp))
 
 (defcustom emacs-widgets-sidebar-buttons
@@ -360,10 +411,6 @@ there are none."
 (defun emacs-widgets--sidebar-shows-hidden-p (frame)
   "Whether the sidebar of FRAME shows hidden files."
   (frame-parameter frame 'emacs-widgets-sidebar-show-hidden))
-
-(defun emacs-widgets--sidebar-follows-p (frame)
-  "Whether the sidebar of FRAME follows the project."
-  (not (frame-parameter frame 'emacs-widgets-sidebar-folders)))
 
 (defun emacs-widgets--sidebar-keys (command)
   "The keys of COMMAND in the sidebar, the one that its keymap names first first."
@@ -416,78 +463,98 @@ A menu of the Mac has room for one key, and not for a sequence."
   "ITEMS of the menu or the buttons of FRAME as a vector for JSON."
   (vconcat (mapcar (lambda (item) (emacs-widgets--sidebar-item item frame)) items)))
 
+(defun emacs-widgets--sidebar-guest (place)
+  "The file or folder PLACE, which is in no folder of the frame, for JSON."
+  (let* ((root (emacs-widgets-project-root (file-name-directory place)))
+         (name (emacs-widgets-project-name root))
+         (own-frame (and emacs-widgets-project-mode emacs-widgets-project-own-frame)))
+    `((name . ,(file-name-nondirectory (directory-file-name place)))
+      (path . ,place)
+      (project . ,name)
+      (buttons . [((label . ,(format "Add %s to This Frame" name))
+                   (symbol . "plus")
+                   (command . "emacs-widgets-project-add"))
+                  ((label . ,(format (if own-frame "Open %s in Its Own Frame" "Open %s") name))
+                   (symbol . ,(if own-frame "macwindow.badge.plus" "arrow.forward"))
+                   (command . "emacs-widgets-project-open-this"))]))))
+
+(defcustom emacs-widgets-sidebar-recent 6
+  "How many recent projects a sidebar with no folder offers."
+  :type 'natnum)
+
+(defun emacs-widgets--sidebar-welcome (frame)
+  "What the sidebar of FRAME offers while the frame has no folder, for JSON."
+  (let* ((root (emacs-widgets-project-guest frame))
+         (recent (seq-filter (lambda (folder)
+                               (and (not (file-remote-p folder)) (not (equal folder root))
+                                    (file-directory-p folder)))
+                             (mapcar (lambda (folder) (directory-file-name (expand-file-name folder)))
+                                     (project-known-project-roots)))))
+    `((title . ,(if emacs-widgets-project-mode "No Project" "No Folder"))
+      (buttons . ,(vconcat
+                   (and root
+                        `(((label . ,(format "Open “%s”" (emacs-widgets-project-name root)))
+                           (command . "emacs-widgets-project-open-this"))))
+                   (and emacs-widgets-project-mode
+                        '(((label . "Open Project…") (command . "project-switch-project"))))
+                   '(((label . "Open Folder…") (command . "emacs-widgets-sidebar-open-folder")))))
+      (recent . ,(vconcat
+                  (mapcar (lambda (folder) `((name . ,(file-name-nondirectory folder)) (path . ,folder)))
+                          (seq-take recent emacs-widgets-sidebar-recent)))))))
+
 (defun emacs-widgets--sidebar-place (frame)
-  "The project and the file of FRAME, as (ROOT . FILE).
-FILE is nil in Dired.  The whole value is nil if the buffer in the
-selected window has no local folder of its own."
-  (with-current-buffer (window-buffer (frame-selected-window frame))
-    (let* ((file (buffer-file-name (buffer-base-buffer)))
-           (folder (cond (file (file-name-directory file))
-                         ((derived-mode-p 'dired-mode) default-directory))))
-      (when (and folder (not (file-remote-p folder)))
-        (cons (emacs-widgets--sidebar-root folder)
-              (and file (expand-file-name file)))))))
-
-(defun emacs-widgets--sidebar-root (folder)
-  "The root of the project that holds FOLDER, or else FOLDER."
-  (let ((project (project-current nil folder)))
-    (directory-file-name (expand-file-name (if project (project-root project) folder)))))
-
-(defun emacs-widgets--sidebar-roots (frame)
-  "The folders in the sidebar of FRAME: the ones you chose, or its project."
-  (or (frame-parameter frame 'emacs-widgets-sidebar-folders)
-      (list (car (or (frame-parameter frame 'emacs-widgets--sidebar-place)
-                     (emacs-widgets--sidebar-place frame)
-                     (list (emacs-widgets--sidebar-root default-directory)))))))
+  "The last file or folder that FRAME showed, or nil if its buffer is gone."
+  (when-let* ((place (emacs-widgets-project-place frame)))
+    (set-frame-parameter frame 'emacs-widgets--sidebar-place place))
+  (let ((place (frame-parameter frame 'emacs-widgets--sidebar-place)))
+    (and place (or (directory-name-p place) (get-file-buffer place)) place)))
 
 (defun emacs-widgets--sidebar-update (frame)
-  "Make the sidebar of FRAME show its folders and the file in its selected window."
-  (let ((visible (frame-parameter frame 'emacs-widgets-sidebar)))
-    (when-let* ((place (and visible (emacs-widgets--sidebar-place frame))))
-      (set-frame-parameter frame 'emacs-widgets--sidebar-place place))
-    (let ((file (cdr (frame-parameter frame 'emacs-widgets--sidebar-place))))
-      (emacs-widgets--sidebar-set
-       (emacs-widgets--frame-id frame)
-       (json-serialize
-        `((visible . ,(if visible t :false))
-          (width . ,emacs-widgets-sidebar-width)
-          (roots . ,(vconcat (emacs-widgets--sidebar-roots frame)))
-          (pinned . ,(if (emacs-widgets--sidebar-follows-p frame) :false t))
-          ,@(and file `((file . ,file)))
-          (menu . ,(emacs-widgets--sidebar-items emacs-widgets-sidebar-menu frame))
-          (buttons . ,(emacs-widgets--sidebar-items emacs-widgets-sidebar-buttons frame))
-          (byDate . ,(if (emacs-widgets--sidebar-by-date-p frame) t :false))
-          (hidden . ,(if (emacs-widgets--sidebar-shows-hidden-p frame) []
-                       (vconcat emacs-widgets-sidebar-hidden)))))))))
-
-(defvar emacs-widgets--sidebar-timer nil "Waits to update the sidebars.")
-
-(defun emacs-widgets--sidebar-follow (&rest _)
-  "Update the sidebars once the current command is over."
-  (unless (eq (car emacs-widgets--sidebar-hold) (selected-frame))
-    (emacs-widgets-sidebar-quit))
-  (unless (memq emacs-widgets--sidebar-timer timer-list)
-    (setq emacs-widgets--sidebar-timer
-          (run-at-time 0 nil (lambda ()
-                               (dolist (frame (frame-list))
-                                 (when (frame-parameter frame 'emacs-widgets-sidebar)
-                                   (emacs-widgets--sidebar-update frame))))))))
+  "Make the sidebar of FRAME show its folders and the file in its selected window.
+The folders stay when the file is in none of them.  Then the file is a
+guest, which shows below the tree."
+  (let* ((visible (frame-parameter frame 'emacs-widgets-sidebar))
+         (folders (emacs-widgets-project-folders frame))
+         (place (and visible (emacs-widgets--sidebar-place frame)))
+         (holder (and place (emacs-widgets-project--holder place folders))))
+    (emacs-widgets--sidebar-set
+     (emacs-widgets--frame-id frame)
+     (json-serialize
+      `((visible . ,(if visible t :false))
+        (width . ,emacs-widgets-sidebar-width)
+        (roots . ,(vconcat folders))
+        ,@(and holder (not (directory-name-p place))
+               `((file . ,(emacs-widgets-project--path place holder))))
+        ,@(and folders place (not holder) `((guest . ,(emacs-widgets--sidebar-guest place))))
+        ,@(and visible (not folders) `((welcome . ,(emacs-widgets--sidebar-welcome frame))))
+        (menu . ,(emacs-widgets--sidebar-items emacs-widgets-sidebar-menu frame))
+        (buttons . ,(emacs-widgets--sidebar-items emacs-widgets-sidebar-buttons frame))
+        (byDate . ,(if (emacs-widgets--sidebar-by-date-p frame) t :false))
+        (hidden . ,(if (emacs-widgets--sidebar-shows-hidden-p frame) []
+                     (vconcat emacs-widgets-sidebar-hidden))))))))
 
 ;;;###autoload
 (defun emacs-widgets-sidebar-toggle ()
   "Show or hide a native file tree beside the text of this frame.
-It shows the project of the file in the selected window, and follows it.
-To choose the folders yourself, use `emacs-widgets-sidebar-open-folder'
-and `emacs-widgets-sidebar-add-folder'."
+It shows the folders of the frame, and it stays there when you go to a
+file from elsewhere.  If the frame has no folder, it offers some.  But if
+`emacs-widgets-project-mode' is off, it opens the project of the file in
+the selected window.
+`emacs-widgets-sidebar-open-folder' and `emacs-widgets-sidebar-add-folder'
+change the folders."
   (interactive)
   (emacs-widgets--start)
-  (let ((frame (emacs-widgets--sidebar-frame)))
-    (set-frame-parameter frame 'emacs-widgets-sidebar
-                         (not (frame-parameter frame 'emacs-widgets-sidebar)))
-    (emacs-widgets--sidebar-update frame))
-  (add-hook 'window-buffer-change-functions #'emacs-widgets--sidebar-follow)
-  (add-hook 'window-selection-change-functions #'emacs-widgets--sidebar-follow)
-  (add-hook 'after-set-visited-file-name-hook #'emacs-widgets--sidebar-follow))
+  (emacs-widgets--watch)
+  (let* ((frame (emacs-widgets--sidebar-frame))
+         (visible (not (frame-parameter frame 'emacs-widgets-sidebar))))
+    (set-frame-parameter frame 'emacs-widgets-sidebar visible)
+    (when (and visible (not emacs-widgets-project-mode) (not (emacs-widgets-project-folders frame)))
+      (emacs-widgets-project-set-folders
+       (list (or (emacs-widgets-project-guest frame)
+                 (emacs-widgets-project-root
+                  (if (file-remote-p default-directory) "~/" default-directory))))
+       frame))
+    (emacs-widgets--sidebar-update frame)))
 
 (defun emacs-widgets--sidebar-show ()
   "Show the sidebar of this frame as it now is."
@@ -516,56 +583,43 @@ and `emacs-widgets-sidebar-add-folder'."
 
 ;; Folders
 
-(defun emacs-widgets--sidebar-choose (folders)
-  "Show FOLDERS in the sidebar of this frame, or follow the project if nil."
-  (set-frame-parameter (emacs-widgets--sidebar-frame) 'emacs-widgets-sidebar-folders folders)
-  (emacs-widgets--sidebar-show))
-
 (defun emacs-widgets--sidebar-read-folder (prompt)
   "Ask for a folder with PROMPT."
   (emacs-widgets--sidebar-ask #'read-directory-name prompt nil nil t))
 
-(defun emacs-widgets--sidebar-folder (folder)
-  "FOLDER as the sidebar writes it: the whole path, with no slash at the end."
-  (when (file-remote-p folder)
-    (user-error "The sidebar shows only folders on this Mac"))
-  (directory-file-name (expand-file-name folder)))
-
 ;;;###autoload
 (defun emacs-widgets-sidebar-open-folder (folder)
-  "Show only FOLDER in the sidebar of this frame.
-The sidebar then stays there when you change to another project."
+  "Show only FOLDER in the sidebar.
+If `emacs-widgets-project-mode' is on, FOLDER is then also the project of
+the frame, see `emacs-widgets-project-open'."
   (interactive (list (emacs-widgets--sidebar-read-folder "Open folder: ")))
-  (emacs-widgets--sidebar-choose (list (emacs-widgets--sidebar-folder folder))))
+  (emacs-widgets-project-open folder)
+  (emacs-widgets--sidebar-show))
 
 ;;;###autoload
 (defun emacs-widgets-sidebar-add-folder (folder)
   "Show FOLDER in the sidebar of this frame, below the folders that are there."
   (interactive (list (emacs-widgets--sidebar-read-folder "Add folder: ")))
-  (let ((folder (emacs-widgets--sidebar-folder folder))
-        (folders (emacs-widgets--sidebar-roots (emacs-widgets--sidebar-frame))))
-    (emacs-widgets--sidebar-choose
-     (if (member folder folders) folders (append folders (list folder))))))
+  (emacs-widgets-project-add folder)
+  (emacs-widgets--sidebar-show))
 
 (defun emacs-widgets-sidebar-remove-folder (folder)
-  "Take FOLDER out of the sidebar of this frame.  Its files stay as they are.
-After the last one, the sidebar follows the project again."
+  "Take FOLDER out of the sidebar of this frame.  Its files stay as they are."
   (interactive
-   (let ((folders (or (frame-parameter (emacs-widgets--sidebar-frame) 'emacs-widgets-sidebar-folders)
-                      (user-error "The sidebar follows the project, so you have no folder to remove")))
+   (let ((folders (or (emacs-widgets-project-folders) (user-error "The sidebar has no folder")))
          (selected (and emacs-widgets--sidebar-hold
                         (directory-file-name (emacs-widgets--sidebar-selected)))))
-     (list (cond ((not selected) (completing-read "Remove folder: " folders nil t))
+     (list (cond ((not selected) (completing-read "Close folder: " folders nil t))
                  ((member selected folders) selected)
-                 (t (user-error "Go to the folder at the top to take it out"))))))
-  (emacs-widgets--sidebar-choose
-   (remove (emacs-widgets--sidebar-folder folder)
-           (frame-parameter (emacs-widgets--sidebar-frame) 'emacs-widgets-sidebar-folders))))
+                 (t (user-error "Go to the folder at the top to close it"))))))
+  (emacs-widgets-project-set-folders
+   (remove (directory-file-name (expand-file-name folder)) (emacs-widgets-project-folders))))
 
-(defun emacs-widgets-sidebar-follow-project ()
-  "Show the project of the current file in the sidebar, and follow it."
-  (interactive)
-  (emacs-widgets--sidebar-choose nil))
+(defun emacs-widgets--sidebar-open-recent (folder)
+  "Open FOLDER, a recent project, as the user opens other projects."
+  (if emacs-widgets-project-mode
+      (project-switch-project folder)
+    (emacs-widgets-sidebar-open-folder folder)))
 
 ;; Keys
 ;;
@@ -796,9 +850,9 @@ the selected file, and files in closed folders do not count."
 
 (defun emacs-widgets--sidebar-refuse-roots (files)
   "Signal an error if one of FILES is a folder at the top of the sidebar."
-  (when (seq-intersection files (emacs-widgets--sidebar-roots (emacs-widgets--sidebar-frame)))
+  (when (seq-intersection files (emacs-widgets-project-folders))
     (user-error (substitute-command-keys "This is a whole folder of the sidebar.  \
-\\<emacs-widgets-sidebar-map>\\[emacs-widgets-sidebar-remove-folder] takes it out and keeps its files"))))
+\\<emacs-widgets-sidebar-map>\\[emacs-widgets-sidebar-remove-folder] closes it and keeps its files"))))
 
 (defun emacs-widgets--sidebar-selected-folder ()
   "The selected folder, or the folder of the selected file."
@@ -874,7 +928,7 @@ With a number ARG, move the next ARG files instead."
 With ARG zero, copy the whole paths.  With \\[universal-argument], copy
 the paths below the folder at the top of the sidebar."
   (interactive "P")
-  (let* ((roots (emacs-widgets--sidebar-roots (emacs-widgets--sidebar-frame)))
+  (let* ((roots (emacs-widgets-project-folders))
          (names (mapcar (lambda (file)
                           (cond ((eql arg 0) file)
                                 ((consp arg)
@@ -1021,7 +1075,6 @@ With a number ARG, call it on the next ARG files instead." command)
   "k" #'emacs-widgets-sidebar-remove-folder
   "<remap> <dired>" #'emacs-widgets-sidebar-open-folder
   "<remap> <dired-other-window>" #'emacs-widgets-sidebar-add-folder
-  "<remap> <project-dired>" #'emacs-widgets-sidebar-follow-project
   ;; Opening
   "RET" #'emacs-widgets-sidebar-open
   "e" #'emacs-widgets-sidebar-open
@@ -1151,6 +1204,8 @@ Any other command works as usual and gives the keys back to the text."
       (emacs-widgets-sidebar-quit)
     (unless (frame-parameter (emacs-widgets--sidebar-frame) 'emacs-widgets-sidebar)
       (emacs-widgets-sidebar-toggle))
+    (unless (emacs-widgets-project-folders)
+      (user-error (substitute-command-keys "No folder is open.  \\[project-switch-project] opens a project")))
     (emacs-widgets--sidebar-grab)))
 
 ;; Requests from the mouse and from the name field
@@ -1183,11 +1238,15 @@ A buffer with changes that are not saved stays."
             ("new-file" (make-empty-file path t) (emacs-widgets--sidebar-visit #'find-file path))
             ("new-folder" (make-directory path t))
             ("rename" (require 'dired-aux) (dired-rename-file path to nil))
+            ("project" (emacs-widgets--sidebar-open-recent path))
+            ("run" (call-interactively (setq this-command (intern path))))
             ("command"
              (emacs-widgets--sidebar-grab)
              (let ((emacs-widgets--sidebar-choice (if (eq only t) 'one 'all)))
                (call-interactively (intern path)))))
-        (emacs-widgets--sidebar-do "reload")))))
+        ;; The command can select another frame.
+        (when (frame-parameter (emacs-widgets--sidebar-frame) 'emacs-widgets-sidebar)
+          (emacs-widgets--sidebar-do "reload"))))))
 
 (keymap-global-set "<emacs-widgets-sidebar>" #'emacs-widgets-sidebar-run)
 

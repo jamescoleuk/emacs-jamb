@@ -52,6 +52,13 @@ private func defineFunctions(_ emacs: Emacs) throws {
         return emacs.nilValue
     }
     try emacs.defun(
+        "emacs-widgets--subtitle-set", arity: 2,
+        doc: "Show TEXT below the title of the frame at address FRAME-ID.\n\n(fn FRAME-ID TEXT)"
+    ) { emacs, arguments in
+        try FrameWindow.find(emacs.string(arguments[0])).subtitle = emacs.string(arguments[1])
+        return emacs.nilValue
+    }
+    try emacs.defun(
         "emacs-widgets--sidebar-set", arity: 2,
         doc: "Show the sidebar that JSON describes on the frame at address FRAME-ID.\n\n(fn FRAME-ID JSON)"
     ) { emacs, arguments in

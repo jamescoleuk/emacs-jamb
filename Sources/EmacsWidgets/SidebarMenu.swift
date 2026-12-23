@@ -10,8 +10,8 @@ struct SidebarItemSpec: Decodable {
         case file
         /// The same, or several that are marked.
         case files
-        /// A folder at the top, and one that the user chose.
-        case top, root
+        /// A folder at the top.
+        case top
         case marks, flags
     }
 
