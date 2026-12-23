@@ -146,6 +146,10 @@ If the frame has a project, its name is the title of the window, and the buffer 
 | `C-x p .` | Open the project of the current file. If that is in another frame, the file goes there. |
 | `C-x p q` | Close the project of this frame. The buffers stay. |
 
+A new frame from `C-x 5 2` or `s-n` has no project. It shows what Emacs shows at the start, which is the value of `initial-buffer-choice`. If that is the buffer of the package [dashboard](https://github.com/emacs-dashboard/emacs-dashboard), the list in it is up to date. A project that you choose there opens in that frame.
+
+If you open a file in a new frame, for example with `C-x 5 f`, the frame shows the file. If the file is in the project of the frame that you came from, the new frame has that project too.
+
 If you want `C-x p p` to change the project of the frame in place, set `emacs-widgets-project-own-frame` to `nil`.
 
 These use the project of the frame:

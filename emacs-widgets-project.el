@@ -19,7 +19,8 @@
 ;; call uses (project-current t), and a tool in the background uses
 ;; (project-current).  This file changes the answer to the first one only.
 ;;
-;; A frame without a project is plain Emacs.
+;; A frame without a project is plain Emacs.  A new frame has none, and shows
+;; what Emacs shows at the start.
 ;;
 ;; This file needs no module, so it also works in a terminal.
 
@@ -30,6 +31,7 @@
 (require 'subr-x)
 
 (defvar consult-project-function)
+(declare-function dashboard-open "dashboard" (&rest _))
 (declare-function persp-curr "perspective" (&optional frame))
 (declare-function persp-last "perspective" (&optional frame))
 (declare-function perspectives-hash "perspective" (&optional frame))
@@ -217,6 +219,12 @@ one, also if it is no project.  Without this, project.el asks which."
   (emacs-widgets-project-open folder)
   (with-current-buffer (window-buffer) (funcall switch folder)))
 
+(defun emacs-widgets-project--dashboard (switch)
+  "A function that opens a folder in its frame, and calls SWITCH there.
+The package `dashboard' calls it for a project that you choose, and SWITCH
+is `dashboard-projects-switch-function' or the one of its backend."
+  (and switch (apply-partially #'emacs-widgets-project--switch switch)))
+
 ;;; What the frame shows
 
 (defun emacs-widgets-project-title (frame)
@@ -275,13 +283,51 @@ one, also if it is no project.  Without this, project.el asks which."
 
 ;;; Commands
 
-(defun emacs-widgets-project--new-frame (from)
-  "Make a frame for a project, with a sidebar if FROM has one."
+(defun emacs-widgets-project--new-frame (from &optional buffer)
+  "Make a frame that shows BUFFER or *scratch*, with a sidebar if FROM has one."
   (let ((frame (make-frame `((emacs-widgets-sidebar . ,(frame-parameter from 'emacs-widgets-sidebar))))))
     (with-selected-frame frame
       (delete-other-windows)
-      (switch-to-buffer (get-scratch-buffer-create)))
+      (switch-to-buffer (or buffer (get-scratch-buffer-create))))
     frame))
+
+(defun emacs-widgets-project--start-buffer ()
+  "The buffer that Emacs shows at the start, or nil if there is no choice.
+That is the value of `initial-buffer-choice', as for `emacsclient'."
+  (let ((buffer (cond ((stringp initial-buffer-choice) (find-file-noselect initial-buffer-choice))
+                      ((functionp initial-buffer-choice) (funcall initial-buffer-choice)))))
+    (and (buffer-live-p buffer) buffer)))
+
+(defun emacs-widgets-project-new-frame ()
+  "Make a new frame without a project.
+It shows what Emacs shows at the start, such as your dashboard, which is
+the value of `initial-buffer-choice'.  Without one, it shows *scratch*."
+  (interactive)
+  (let ((frame (emacs-widgets-project--new-frame (emacs-widgets-project--frame)
+                                                 (emacs-widgets-project--start-buffer))))
+    (select-frame-set-input-focus frame)
+    ;; Without this, the package `dashboard' shows its last list, or nothing.
+    (when (equal (buffer-name (window-buffer)) (bound-and-true-p dashboard-buffer-name))
+      (dashboard-open))
+    frame))
+
+(defun emacs-widgets-project--pop-up (pop-up buffer alist)
+  "Call POP-UP, which shows BUFFER in a new frame, with ALIST.
+If BUFFER is in the project of this frame, the new frame has it too.  A
+frame with a name of its own, such as one for the agenda, stays plain."
+  (let* ((from (emacs-widgets-project--frame))
+         (folders (emacs-widgets-project-folders from))
+         (pop-up-frame-alist
+          (if (and folders
+                   (not (buffer-base-buffer buffer))
+                   (not (assq 'name (cdr (assq 'pop-up-frame-parameters alist))))
+                   (emacs-widgets-project--holder
+                    (expand-file-name (buffer-local-value 'default-directory buffer)) folders))
+              `((emacs-widgets-folders . ,folders)
+                (emacs-widgets-sidebar . ,(frame-parameter from 'emacs-widgets-sidebar))
+                ,@pop-up-frame-alist)
+            pop-up-frame-alist)))
+    (funcall pop-up buffer alist)))
 
 ;;;###autoload
 (defun emacs-widgets-project-open (folder &optional other)
@@ -356,7 +402,9 @@ prefix argument, or if there is no such file, ask for one."
   "C-x p P" #'emacs-widgets-project-switch-other-frame
   "C-x p a" #'emacs-widgets-project-add
   "C-x p ." #'emacs-widgets-project-open-this
-  "C-x p q" #'emacs-widgets-project-close)
+  "C-x p q" #'emacs-widgets-project-close
+  "<remap> <make-frame>" #'emacs-widgets-project-new-frame
+  "<remap> <make-frame-command>" #'emacs-widgets-project-new-frame)
 
 ;;;###autoload
 (define-minor-mode emacs-widgets-project-mode
@@ -373,6 +421,9 @@ which, and the commands on `C-x p' use it, whatever file you look at.
         (hook (if emacs-widgets-project-mode #'add-hook #'remove-hook)))
     (funcall advise 'project-current :around #'emacs-widgets-project--current)
     (funcall advise 'project-switch-project :around #'emacs-widgets-project--switch)
+    (funcall advise 'dashboard-projects-backend-switch-function
+             :filter-return #'emacs-widgets-project--dashboard)
+    (funcall advise 'display-buffer-pop-up-frame :around #'emacs-widgets-project--pop-up)
     (dolist (command emacs-widgets-project-start-commands)
       (funcall advise command :around #'emacs-widgets-project--start))
     (funcall hook 'after-make-frame-functions #'emacs-widgets-project--frame-made)
