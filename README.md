@@ -43,6 +43,13 @@ The package has a part in Swift, which is a compiled module. A module is a file 
 
 `M-x jamb-toggle` shows or hides a tree of files beside the text. The first time, it opens the project that `project.el` finds for the file in the selected window. Each frame has its own sidebar, so two frames can show two projects.
 
+If you want a button for it, turn on `jamb-button-mode`. Each frame then has the standard sidebar button of the Mac, beside the window buttons:
+
+```elisp
+  :config
+  (jamb-button-mode 1)
+```
+
 When you change to another file, the sidebar selects it. If the file is in none of the folders, the tree stays as it is. A card below the tree then shows the file and its project. One button on the card adds that project to the sidebar, and the other one opens it.
 
 Click a file to show it, and click two times to go to its text. Click a folder to open or close it. When the pointer is over the name of the project, three buttons show: New File, New Folder and More.
@@ -122,12 +129,6 @@ Drag the edge of the sidebar to change its width. `jamb-width` is the width of a
   (jamb-hidden '(".git" ".DS_Store" ".#*" "#*#" "node_modules" "*.elc"))
 ```
 
-To show the sidebar from a toolbar, add this button to the `lintel-items` of [Lintel](https://github.com/jamescoleuk/emacs-lintel):
-
-```elisp
-(sidebar :label "Sidebar" :symbol "sidebar.leading" :command jamb-toggle)
-```
-
 ## Show the project of the frame
 
 If you turn on `sash-mode`, each frame has a project of its own, and the sidebar shows that. When a frame gets a project, the sidebar opens. If you hide it, it stays hidden. If you do not want it to open, set `jamb-with-project` to `nil`.
@@ -157,7 +158,7 @@ This part needs Xcode.
 4. Create the release from the same build, before you push the commit:
 
    ```bash
-   gh release create v0.3.0 jamb-module.dylib --draft
+   gh release create v0.4.0 jamb-module.dylib --draft
    ```
 
 5. Push the commit, then publish the draft on GitHub.

@@ -38,6 +38,13 @@ private func defineFunctions(_ emacs: Emacs) throws {
         return emacs.nilValue
     }
     try emacs.defun(
+        "jamb--set-button", arity: 2,
+        doc: "Put the sidebar button on the frame at address FRAME-ID, with HELP as its tooltip.\\nIf HELP is empty, take the button away.\\n\\n(fn FRAME-ID HELP)"
+    ) { emacs, arguments in
+        try SidebarButton.set(help: emacs.string(arguments[1]), frameID: emacs.string(arguments[0]))
+        return emacs.nilValue
+    }
+    try emacs.defun(
         "jamb--perform", arity: 3,
         doc: "Do COMMAND, COUNT times, in the sidebar of the frame at address FRAME-ID.\n\n(fn FRAME-ID COMMAND COUNT)"
     ) { emacs, arguments in

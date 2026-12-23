@@ -3,7 +3,7 @@
 ;; Copyright (C) 2026 James Cole
 
 ;; Author: James Cole
-;; Version: 0.3.0
+;; Version: 0.4.0
 ;; Package-Requires: ((emacs "31.1") (sash "0.1.0"))
 ;; Keywords: files, frames
 ;; URL: https://github.com/jamescoleuk/emacs-jamb
@@ -59,11 +59,11 @@ Elpaca loads a compiled copy from another folder, which links to the source.")
 
 ;;; Module and channel
 
-(defconst jamb--module-version "0.3.0"
+(defconst jamb--module-version "0.4.0"
   "The release whose compiled module this code works with.")
 
 (defconst jamb--module-checksum
-  "d6d760d7af8d1ef4c8dc16eb46b936e161e741b654c0ef5f3bf8d18fce843e21"
+  "a0dcaa62dfa2e33d77404d3fe6acff90cb088dbc95f9137cb4082333de7163ff"
   "The SHA-256 checksum of that module.  `make stamp' writes it.")
 
 (defun jamb--release-file ()
@@ -447,6 +447,40 @@ change the folders."
                   (if (file-remote-p default-directory) "~/" default-directory))))
        frame))
     (jamb--update frame)))
+
+;; The button in the title bar
+
+(declare-function jamb--set-button "ext:jamb-module" (frame-id help))
+
+(defvar jamb-button-mode)
+
+(defun jamb--button-update (frame)
+  "Give FRAME the sidebar button, or take it away if `jamb-button-mode' is off."
+  (when (and (eq (framep frame) 'ns) (not (frame-parent frame)))
+    (jamb--set-button (jamb--frame-id frame)
+                      (if jamb-button-mode
+                          (concat "Show or hide the sidebar"
+                                  (when-let* ((key (where-is-internal 'jamb-toggle global-map t)))
+                                    (format " (%s)" (key-description key))))
+                        ""))))
+
+;;;###autoload
+(define-minor-mode jamb-button-mode
+  "Toggle a button that shows or hides the sidebar, in every frame.
+It is the standard sidebar button of the Mac, beside the window buttons."
+  :global t
+  (if jamb-button-mode
+      (condition-case err
+          (progn
+            (jamb--start)
+            (add-hook 'after-make-frame-functions #'jamb--button-update)
+            (mapc #'jamb--button-update (frame-list)))
+        (error
+         (jamb-button-mode -1)
+         (signal (car err) (cdr err))))
+    (remove-hook 'after-make-frame-functions #'jamb--button-update)
+    (when (fboundp 'jamb--set-button)
+      (mapc #'jamb--button-update (frame-list)))))
 
 (defun jamb--show ()
   "Show the sidebar of this frame as it now is."
