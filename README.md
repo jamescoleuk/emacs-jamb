@@ -136,7 +136,7 @@ Emacs finds a project from the file that you look at. So if you go to a file of 
 (emacs-widgets-project-mode 1)
 ```
 
-If the frame has a project, its name is the title of the window, and the buffer is in the line below. If the frame has none, the title is the buffer, and the sidebar offers your recent projects. A frame without a project works as Emacs does without this mode.
+If the frame has a project, its name is the title of the window, and the buffer is in the line below. If the frame has none, the title is the buffer. A frame without a project works as Emacs does without this mode.
 
 | Key | Action |
 | --- | --- |
@@ -146,9 +146,11 @@ If the frame has a project, its name is the title of the window, and the buffer 
 | `C-x p .` | Open the project of the current file. If that is in another frame, the file goes there. |
 | `C-x p q` | Close the project of this frame. The buffers stay. |
 
-A new frame from `C-x 5 2` or `s-n` has no project. It shows what Emacs shows at the start, which is the value of `initial-buffer-choice`. If that is the buffer of the package [dashboard](https://github.com/emacs-dashboard/emacs-dashboard), the list in it is up to date. A project that you choose there opens in that frame.
+When a frame gets a project, the sidebar opens. If you hide it, it stays hidden. If you do not want it to open, set `emacs-widgets-project-sidebar` to `nil`.
 
-If you open a file in a new frame, for example with `C-x 5 f`, the frame shows the file. If the file is in the project of the frame that you came from, the new frame has that project too.
+A new frame from `C-x 5 2` or `s-n` has no project and no sidebar. It shows what Emacs shows at the start, which is the value of `initial-buffer-choice`. If that is the buffer of the package [dashboard](https://github.com/emacs-dashboard/emacs-dashboard), the list in it is up to date. A project that you choose there opens in that frame.
+
+If you open a file in a new frame, for example with `C-x 5 f`, the frame shows the file. If the file is in the project of the frame that you came from, the new frame has that project too. It has a sidebar if the first frame has one.
 
 If you want `C-x p p` to change the project of the frame in place, set `emacs-widgets-project-own-frame` to `nil`.
 

@@ -45,6 +45,13 @@ beside it."
   :type 'boolean
   :group 'emacs-widgets)
 
+(defcustom emacs-widgets-project-sidebar t
+  "Whether the sidebar opens when a frame gets a project.
+If you hide it later, it stays hidden.  A new frame without a project has
+no sidebar."
+  :type 'boolean
+  :group 'emacs-widgets)
+
 (defcustom emacs-widgets-project-start-commands
   '(find-file dired magit-status compile shell eshell vterm ghostel)
   "Commands that start in the project of the frame from a buffer with no place.
@@ -242,6 +249,9 @@ is `dashboard-projects-switch-function' or the one of its backend."
 (defun emacs-widgets-project-set-folders (folders &optional frame)
   "Give FOLDERS to FRAME, in place of the ones that it has."
   (let ((frame (emacs-widgets-project--frame frame)))
+    (when (and emacs-widgets-project-mode emacs-widgets-project-sidebar
+               folders (not (emacs-widgets-project-folders frame)))
+      (set-frame-parameter frame 'emacs-widgets-sidebar t))
     (set-frame-parameter frame 'emacs-widgets-folders
                          (delete-dups (mapcar #'emacs-widgets-project--folder-name folders)))
     (emacs-widgets-project--keep frame)
@@ -283,9 +293,9 @@ is `dashboard-projects-switch-function' or the one of its backend."
 
 ;;; Commands
 
-(defun emacs-widgets-project--new-frame (from &optional buffer)
-  "Make a frame that shows BUFFER or *scratch*, with a sidebar if FROM has one."
-  (let ((frame (make-frame `((emacs-widgets-sidebar . ,(frame-parameter from 'emacs-widgets-sidebar))))))
+(defun emacs-widgets-project--new-frame (&optional buffer)
+  "Make a frame that shows only BUFFER or *scratch*."
+  (let ((frame (make-frame)))
     (with-selected-frame frame
       (delete-other-windows)
       (switch-to-buffer (or buffer (get-scratch-buffer-create))))
@@ -303,12 +313,15 @@ That is the value of `initial-buffer-choice', as for `emacsclient'."
 It shows what Emacs shows at the start, such as your dashboard, which is
 the value of `initial-buffer-choice'.  Without one, it shows *scratch*."
   (interactive)
-  (let ((frame (emacs-widgets-project--new-frame (emacs-widgets-project--frame)
-                                                 (emacs-widgets-project--start-buffer))))
+  ;; A buffer starts in the folder of the one before it, which can be in a
+  ;; project.  Then the commands of this frame act on that project.
+  (let* ((default-directory (expand-file-name "~/"))
+         (frame (emacs-widgets-project--new-frame (emacs-widgets-project--start-buffer))))
     (select-frame-set-input-focus frame)
     ;; Without this, the package `dashboard' shows its last list, or nothing.
     (when (equal (buffer-name (window-buffer)) (bound-and-true-p dashboard-buffer-name))
-      (dashboard-open))
+      (dashboard-open)
+      (setq default-directory (expand-file-name "~/")))
     frame))
 
 (defun emacs-widgets-project--pop-up (pop-up buffer alist)
@@ -350,7 +363,7 @@ and it is always this frame."
                                       emacs-widgets-project-own-frame
                                       (display-graphic-p this))))
                        this)
-                      ((emacs-widgets-project--new-frame this)))))
+                      ((emacs-widgets-project--new-frame)))))
     (unless (eq frame this) (select-frame-set-input-focus frame))
     (unless (funcall is-open frame)
       (emacs-widgets-project-set-folders (list folder) frame))
