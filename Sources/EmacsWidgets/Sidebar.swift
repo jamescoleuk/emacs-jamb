@@ -94,9 +94,11 @@ final class SidebarContentView: NSView {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     /// Emacs adds its scroll bars to the window's content view, but looks for
-    /// them beside its own view. So anything it adds goes there.
+    /// them beside its own view. So anything it adds goes there. Another module
+    /// can put a view around the one of Emacs, so that is not always the text area.
     override func addSubview(_ view: NSView) {
-        if isBuilt { textArea.addSubview(view) } else { super.addSubview(view) }
+        guard isBuilt else { return super.addSubview(view) }
+        ((window?.delegate as? NSView)?.superview ?? textArea).addSubview(view)
     }
 
     /// How much larger the window's content is than the area where Emacs draws.
