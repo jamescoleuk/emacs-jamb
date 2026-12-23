@@ -148,11 +148,27 @@ If the frame has a project, its name is the title of the window, and the buffer 
 
 When a frame gets a project, the sidebar opens. If you hide it, it stays hidden. If you do not want it to open, set `emacs-widgets-project-sidebar` to `nil`.
 
-A new frame from `C-x 5 2` or `s-n` has no project and no sidebar. It shows what Emacs shows at the start, which is the value of `initial-buffer-choice`. If that is the buffer of the package [dashboard](https://github.com/emacs-dashboard/emacs-dashboard), the list in it is up to date. A project that you choose there opens in that frame.
+A new frame from `C-x 5 2` or `s-n` has no project and no sidebar. It shows what Emacs shows at the start, which is the value of `initial-buffer-choice`. If that is the buffer of the package [dashboard](https://github.com/emacs-dashboard/emacs-dashboard), the list in it is up to date.
+
+A project that you choose in the dashboard opens in the frame that you are in. That is also so if the frame has another project, or if another frame has this one.
 
 If you open a file in a new frame, for example with `C-x 5 f`, the frame shows the file. If the file is in the project of the frame that you came from, the new frame has that project too. It has a sidebar if the first frame has one.
 
 If you want `C-x p p` to change the project of the frame in place, set `emacs-widgets-project-own-frame` to `nil`.
+
+### After a restart
+
+When Emacs starts, the frames that had a project come back. They have the same place on the screen, and their windows show the same files. A window that showed something else, such as a terminal, does not come back. If a frame showed no file, it shows what `C-x p p` shows.
+
+Emacs keeps the list in `emacs-widgets-project-file`. Only the first Emacs that you start uses it. These frames do not come back:
+
+- Frames without a project.
+- Frames in a terminal, or of an Emacs that you start with `--daemon`.
+- The projects of the perspectives that the frame did not show.
+
+If you use `desktop-save-mode`, it brings back the frames instead. If you want no frames back, set `emacs-widgets-project-restore` to `nil`.
+
+### What uses the project
 
 These use the project of the frame:
 

@@ -250,6 +250,10 @@ It takes the place of `tool-bar-mode', which it turns off."
 
 (defvar emacs-widgets--sidebar-hold)
 
+;; Not a frame parameter, because a clone of a frame gets those too.
+(defvar emacs-widgets--subtitles (make-hash-table :test 'eq :weakness 'key)
+  "The text below the title of each frame.")
+
 (defun emacs-widgets--subtitle-update (frame)
   "Say in the title bar of FRAME which buffer it shows.
 If the frame has a project, the title is the project, and this goes below
@@ -258,9 +262,9 @@ it.  If it has none, Emacs puts the buffer in the title, and this is empty."
                 (let ((guest (emacs-widgets-project-guest frame)))
                   (concat (buffer-name (emacs-widgets-project-buffer frame))
                           (and guest (concat " — " (emacs-widgets-project-name guest))))))))
-    (unless (equal text (or (frame-parameter frame 'emacs-widgets--subtitle) ""))
+    (unless (equal text (gethash frame emacs-widgets--subtitles ""))
       (emacs-widgets--subtitle-set (emacs-widgets--frame-id frame) text)
-      (set-frame-parameter frame 'emacs-widgets--subtitle text))))
+      (puthash frame text emacs-widgets--subtitles))))
 
 (defun emacs-widgets--update (frame)
   "Make the title bar and the sidebar of FRAME show what the frame now has."
@@ -616,9 +620,10 @@ the frame, see `emacs-widgets-project-open'."
    (remove (directory-file-name (expand-file-name folder)) (emacs-widgets-project-folders))))
 
 (defun emacs-widgets--sidebar-open-recent (folder)
-  "Open FOLDER, a recent project, as the user opens other projects."
+  "Open FOLDER, a recent project, in this frame."
   (if emacs-widgets-project-mode
-      (project-switch-project folder)
+      (progn (emacs-widgets-project-open folder 'here)
+             (project-switch-project folder))
     (emacs-widgets-sidebar-open-folder folder)))
 
 ;; Keys

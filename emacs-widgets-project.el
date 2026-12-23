@@ -26,6 +26,7 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'project)
 (require 'seq)
 (require 'subr-x)
@@ -50,6 +51,18 @@ beside it."
 If you hide it later, it stays hidden.  A new frame without a project has
 no sidebar."
   :type 'boolean
+  :group 'emacs-widgets)
+
+(defcustom emacs-widgets-project-restore t
+  "Whether the project frames of the last session open when Emacs starts.
+They have the same place on the screen, and their windows show the same
+files.  Other frames and buffers do not come back."
+  :type 'boolean
+  :group 'emacs-widgets)
+
+(defcustom emacs-widgets-project-file (locate-user-emacs-file "emacs-widgets-projects.eld")
+  "The file that keeps the project frames for the next session."
+  :type 'file
   :group 'emacs-widgets)
 
 (defcustom emacs-widgets-project-start-commands
@@ -115,20 +128,29 @@ else the first."
   (let ((project (project-current nil folder)))
     (emacs-widgets-project--folder-name (if project (project-root project) folder))))
 
-(defun emacs-widgets-project-buffer (&optional frame)
-  "The buffer that FRAME shows in its selected window.
-While the minibuffer asks something, it is the buffer from before."
+(defun emacs-widgets-project--window (&optional frame)
+  "The selected window of FRAME.
+While the minibuffer asks something, it is the window from before."
   (let* ((frame (emacs-widgets-project--frame frame))
          (window (frame-selected-window frame))
          (before (and (window-minibuffer-p window) (minibuffer-selected-window))))
-    (window-buffer (cond ((and before (eq (window-frame before) frame)) before)
-                         ((window-minibuffer-p window) (frame-first-window frame))
-                         (window)))))
+    (cond ((and before (eq (window-frame before) frame)) before)
+          ((window-minibuffer-p window) (frame-first-window frame))
+          (window))))
+
+(defun emacs-widgets-project-buffer (&optional frame)
+  "The buffer that FRAME shows in its selected window.
+While the minibuffer asks something, it is the buffer from before."
+  (window-buffer (emacs-widgets-project--window frame)))
 
 (defun emacs-widgets-project-place (&optional frame)
   "The path that the selected window of FRAME shows, or nil.
 That is a file, or the folder of Dired.  Other buffers have no place."
-  (with-current-buffer (emacs-widgets-project-buffer frame)
+  (emacs-widgets-project--buffer-place (emacs-widgets-project-buffer frame)))
+
+(defun emacs-widgets-project--buffer-place (buffer)
+  "The path that BUFFER shows, or nil.  See `emacs-widgets-project-place'."
+  (with-current-buffer buffer
     (let ((path (or (buffer-file-name (buffer-base-buffer))
                     (and (derived-mode-p 'dired-mode) default-directory))))
       (and path (not (file-remote-p path)) (expand-file-name path)))))
@@ -221,16 +243,17 @@ one, also if it is no project.  Without this, project.el asks which."
   (let ((default-directory (emacs-widgets-project--start-folder)))
     (apply command args)))
 
-(defun emacs-widgets-project--switch (switch folder)
-  "Open FOLDER in its frame, and call SWITCH, `project-switch-project', there."
-  (emacs-widgets-project-open folder)
+(defun emacs-widgets-project--switch (switch folder &optional where)
+  "Open FOLDER in its frame, and call SWITCH, `project-switch-project', there.
+WHERE is as in `emacs-widgets-project-open'."
+  (emacs-widgets-project-open folder where)
   (with-current-buffer (window-buffer) (funcall switch folder)))
 
 (defun emacs-widgets-project--dashboard (switch)
-  "A function that opens a folder in its frame, and calls SWITCH there.
+  "A function that opens a folder in this frame, and calls SWITCH.
 The package `dashboard' calls it for a project that you choose, and SWITCH
 is `dashboard-projects-switch-function' or the one of its backend."
-  (and switch (apply-partially #'emacs-widgets-project--switch switch)))
+  (and switch (lambda (folder) (emacs-widgets-project--switch switch folder 'here))))
 
 ;;; What the frame shows
 
@@ -343,22 +366,23 @@ frame with a name of its own, such as one for the agenda, stays plain."
     (funcall pop-up buffer alist)))
 
 ;;;###autoload
-(defun emacs-widgets-project-open (folder &optional other)
+(defun emacs-widgets-project-open (folder &optional where)
   "Open FOLDER as the project of a frame, and select that frame.
 If a frame has the project already, it is that one.  Else it is this
 frame if it has no project.  If it has one, it is a new frame, unless
 `emacs-widgets-project-own-frame' is nil.
-With OTHER, it is never this frame.
+If WHERE is `here', it is always this frame.  If it is another value that
+is not nil, such as a prefix argument, it is never this frame.
 If `emacs-widgets-project-mode' is off, only the sidebar has folders,
 and it is always this frame."
   (interactive (list (funcall project-prompter) current-prefix-arg))
   (let* ((folder (emacs-widgets-project--folder-name folder))
          (this (emacs-widgets-project--frame))
          (is-open (lambda (frame) (equal folder (car (emacs-widgets-project-folders frame)))))
-         (frame (cond ((not emacs-widgets-project-mode) this)
-                      ((and (not other) (funcall is-open this)) this)
+         (frame (cond ((or (not emacs-widgets-project-mode) (eq where 'here)) this)
+                      ((and (not where) (funcall is-open this)) this)
                       ((seq-find is-open (remq this (frame-list))))
-                      ((and (not other)
+                      ((and (not where)
                             (not (and (emacs-widgets-project-folders this)
                                       emacs-widgets-project-own-frame
                                       (display-graphic-p this))))
@@ -408,6 +432,146 @@ prefix argument, or if there is no such file, ask for one."
   (unless (emacs-widgets-project-folders) (user-error "This frame has no project"))
   (emacs-widgets-project-set-folders nil))
 
+;;; After a restart
+
+(defvar desktop-restore-frames)
+
+(defvar emacs-widgets-project--session nil
+  "Whether this Emacs writes `emacs-widgets-project-file'.
+It is nil until the frames of the last session are back, `mine' if this
+Emacs writes the file, and `other' if another Emacs that runs does.")
+
+(defvar emacs-widgets-project--save-timer nil "Waits to save the project frames.")
+
+(defun emacs-widgets-project--frame-state (frame)
+  "What is necessary to make FRAME again, as a list that Emacs can print."
+  (list :folders (emacs-widgets-project-folders frame)
+        :sidebar (and (frame-parameter frame 'emacs-widgets-sidebar) t)
+        :selected (eq frame (emacs-widgets-project--frame))
+        :position (frame-position frame)
+        :size (cons (frame-text-width frame) (frame-text-height frame))
+        :fullscreen (frame-parameter frame 'fullscreen)
+        :files (delq nil (mapcar (lambda (window)
+                                   (let ((buffer (window-buffer window)))
+                                     (when-let* ((place (emacs-widgets-project--buffer-place buffer)))
+                                       (cons (buffer-name buffer) place))))
+                                 (window-list frame 'no-minibuffer)))
+        ;; This notes only the selected window of the selected frame.
+        :windows (with-selected-window (emacs-widgets-project--window frame)
+                   (window-state-get (frame-root-window frame) t))))
+
+(defun emacs-widgets-project--save (&optional last)
+  "Write the project frames to `emacs-widgets-project-file'.
+With LAST, this Emacs is about to stop."
+  (when (and emacs-widgets-project-restore (eq emacs-widgets-project--session 'mine))
+    ;; The frame at the back is first, so that a restart stacks them again.
+    (let* ((frames (seq-remove #'frame-parent
+                               (reverse (delete-dups (append (frame-list-z-order) (frame-list))))))
+           (own (seq-filter #'emacs-widgets-project-folders frames))
+           (print-length nil)
+           (print-level nil))
+      (with-temp-file emacs-widgets-project-file
+        (insert ";; The project frames of Emacs Widgets -*- mode: lisp-data; coding: utf-8 -*-\n")
+        (prin1 (list :pid (and (not last) (emacs-pid))
+                     :plain (length> frames (length own))
+                     :frames (mapcar #'emacs-widgets-project--frame-state own))
+               (current-buffer))))))
+
+(defun emacs-widgets-project--save-last ()
+  "Save the project frames before Emacs stops, and never keep it from that."
+  (with-demoted-errors "The project frames are not saved: %S"
+    (emacs-widgets-project--save t)))
+
+(defun emacs-widgets-project--save-soon (&rest _)
+  "Save the project frames once Emacs has nothing to do."
+  (unless (memq emacs-widgets-project--save-timer timer-idle-list)
+    (setq emacs-widgets-project--save-timer
+          (run-with-idle-timer 1 nil #'emacs-widgets-project--save))))
+
+(defun emacs-widgets-project--saved ()
+  "What `emacs-widgets-project-file' has, or nil if it has nothing of use."
+  (when (file-readable-p emacs-widgets-project-file)
+    (with-temp-buffer
+      (insert-file-contents emacs-widgets-project-file)
+      (ignore-errors (read (current-buffer))))))
+
+(defun emacs-widgets-project--runs-p (pid)
+  "Whether PID is another Emacs that runs."
+  (when-let* (((and pid (/= pid (emacs-pid))))
+              (name (alist-get 'comm (process-attributes pid))))
+    (string-search "emacs" (downcase name))))
+
+(defun emacs-widgets-project--on-screen-p (position)
+  "Whether a frame at POSITION is on one of the screens that are there now."
+  (seq-some (lambda (monitor)
+              (pcase-let ((`(,left ,top ,width ,height) (alist-get 'geometry monitor)))
+                (and (< (- left 50) (car position) (+ left width -50))
+                     (< (- top 50) (cdr position) (+ top height -50)))))
+            (display-monitor-attributes-list)))
+
+(defun emacs-widgets-project--show-start (folder)
+  "Show what a switch to the project in FOLDER shows, but ask nothing.
+If the switch asks, as the menu of project.el does, show the folder."
+  (condition-case nil
+      (let ((inhibit-interaction t))
+        (if (symbolp project-switch-commands) (project-switch-project folder) (dired folder)))
+    (error (dired folder))))
+
+(defun emacs-widgets-project--rename (state names)
+  "Change the names of the buffers in the window STATE.
+NAMES has pairs of the old name and the new one."
+  (cond ((and (eq (car-safe state) 'buffer) (stringp (car-safe (cdr state))))
+         `(buffer ,(alist-get (cadr state) names (cadr state) nil #'equal) ,@(cddr state)))
+        ((consp state) (cons (emacs-widgets-project--rename (car state) names)
+                             (emacs-widgets-project--rename (cdr state) names)))
+        (state)))
+
+(defun emacs-widgets-project--restore-frame (state frame)
+  "Make FRAME, or a new frame if it is nil, as STATE says, and return it.
+Return nil if the folders are gone."
+  (when-let* ((folders (seq-filter #'file-directory-p (plist-get state :folders)))
+              (frame (or frame (emacs-widgets-project--new-frame))))
+    (with-selected-frame frame
+      (let ((emacs-widgets-project-sidebar (plist-get state :sidebar)))
+        (emacs-widgets-project-set-folders folders))
+      (when (emacs-widgets-project--on-screen-p (plist-get state :position))
+        (set-frame-position frame (car (plist-get state :position)) (cdr (plist-get state :position))))
+      (set-frame-size frame (car (plist-get state :size)) (cdr (plist-get state :size)) t)
+      (when-let* ((fullscreen (plist-get state :fullscreen)))
+        (set-frame-parameter frame 'fullscreen fullscreen))
+      (let ((names (cl-loop for (name . path) in (plist-get state :files)
+                            if (file-exists-p path)
+                            collect (cons name (buffer-name (find-file-noselect path))))))
+        (if names
+            ;; Emacs leaves out the windows whose buffer is not there.
+            (window-state-put (emacs-widgets-project--rename (plist-get state :windows) names)
+                              (frame-root-window frame) 'safe)
+          (emacs-widgets-project--show-start (car folders)))))
+    frame))
+
+(defun emacs-widgets-project--restore ()
+  "Open the project frames of the last session, once."
+  (unless emacs-widgets-project--session
+    (let ((saved (and emacs-widgets-project-restore (emacs-widgets-project--saved)))
+          (this (selected-frame))
+          front)
+      (if (emacs-widgets-project--runs-p (plist-get saved :pid))
+          (setq emacs-widgets-project--session 'other)
+        ;; `desktop-save-mode' brings the frames back with all that they have.
+        (unless (and (bound-and-true-p desktop-save-mode) desktop-restore-frames)
+          ;; The first frame is free, unless there was one without a project.
+          (let ((free (and (not (plist-get saved :plain))
+                           (not (emacs-widgets-project-folders this))
+                           this)))
+            (dolist (state (plist-get saved :frames))
+              (with-demoted-errors "A project frame did not come back: %S"
+                (when-let* ((frame (emacs-widgets-project--restore-frame state free)))
+                  (setq free nil)
+                  (when (plist-get state :selected) (setq front frame)))))))
+        (when front (select-frame-set-input-focus front))
+        (setq emacs-widgets-project--session 'mine)
+        (emacs-widgets-project--save-soon)))))
+
 ;;; The mode
 
 (defvar-keymap emacs-widgets-project-mode-map
@@ -440,6 +604,12 @@ which, and the commands on `C-x p' use it, whatever file you look at.
     (dolist (command emacs-widgets-project-start-commands)
       (funcall advise command :around #'emacs-widgets-project--start))
     (funcall hook 'after-make-frame-functions #'emacs-widgets-project--frame-made)
+    (funcall hook 'emacs-widgets-project-change-functions #'emacs-widgets-project--save-soon)
+    (funcall hook 'delete-frame-functions #'emacs-widgets-project--save-soon)
+    ;; Others on this hook can ask questions, so this one goes first.
+    (if emacs-widgets-project-mode
+        (add-hook 'kill-emacs-hook #'emacs-widgets-project--save-last -90)
+      (remove-hook 'kill-emacs-hook #'emacs-widgets-project--save-last))
     (funcall hook 'persp-activated-hook #'emacs-widgets-project--perspective))
   (with-eval-after-load 'consult
     (if emacs-widgets-project-mode
@@ -447,6 +617,14 @@ which, and the commands on `C-x p' use it, whatever file you look at.
       (remove-function consult-project-function #'emacs-widgets-project--consult)))
   ;; The code for the Mac shows the project in the title bar and the sidebar.
   (when (featurep 'ns) (require 'emacs-widgets))
+  ;; If Emacs still starts, wait for its last hook.  If the start is over, as
+  ;; it can be with a package manager, the timer does it.
+  (when (and emacs-widgets-project-mode (not emacs-widgets-project--session)
+             (display-graphic-p) (not (daemonp)))
+    (if (called-interactively-p 'any)
+        (setq emacs-widgets-project--session 'mine)
+      (add-hook 'window-setup-hook #'emacs-widgets-project--restore 90)
+      (run-with-idle-timer 0.2 nil #'emacs-widgets-project--restore)))
   (dolist (frame (seq-remove #'frame-parent (frame-list)))
     (if (emacs-widgets-project-folders frame)
         (emacs-widgets-project--show frame)
